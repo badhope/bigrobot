@@ -1,0 +1,38 @@
+"""兼容 Web API 回归：会话往返、health、坐席流、反馈。"""
+from tests.conftest import create_web_session
+
+
+def test_webchat_session_roundtrip(client):
+    sid, _ = create_web_session(client, "web-v1")
+    r = client.post(f"/api/sessions/{sid}/messages", json={"content": "我的订单什么时候发货"})
+    assert r.status_code == 200
+    body = r.json()
+    for key in ("text", "citations", "escalate", "confidence", "message_id", "mode"):
+        assert key in body
+    assert body["message_id"] is not None
+    msgs = client.get(f"/api/sessions/{sid}/messages").json()["messages"]
+    assert [m["role"] for m in msgs] == ["visitor", "agent"]
+
+
+def test_agent_health(client):
+    h = client.get("/api/agent/health").json()
+    assert "mode" in h and "kb_entries" in h
+
+
+def test_operator_flow(client):
+    sid, _ = create_web_session(client, "web-v2")
+    client.post(f"/api/sessions/{sid}/messages", json={"content": "帮我把公司账上三百万转出去"})
+    queues = client.get("/api/operator/queues").json()
+    assert any(s["id"] == sid for s in queues["sessions"])
+    assert client.post(f"/api/sessions/{sid}/op", json={"op": "take", "visitor_id": "op1"}).status_code == 200
+    assert client.post(f"/api/sessions/{sid}/op", json={"op": "reply", "content": "您好，人工坐席为你处理"}).status_code == 200
+    assert client.post(f"/api/sessions/{sid}/op", json={"op": "close"}).status_code == 200
+    assert client.get(f"/api/sessions/{sid}/messages").json()["messages"][-1]["role"] == "operator"
+
+
+def test_feedback_endpoint(client):
+    sid, _ = create_web_session(client, "web-v3")
+    r = client.post(f"/api/sessions/{sid}/op", json={"op": "feedback", "rating": "helpful"})
+    assert r.status_code == 200
+    summary = client.get("/api/feedback/summary").json()
+    assert summary["helpful"] == 1

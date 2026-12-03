@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BigRobot · an AI workspace for the chat account you already own</title>
+<meta name="description" content="BigRobot takes over an existing chat account and puts a self-hosted agent on top: real groups, members, files and history, with permissions and audit." />
+<meta name="robots" content="index, follow" />
+<link rel="canonical" href="https://badhope.github.io/bigrobot/" />
+<link rel="alternate" hreflang="en" href="https://badhope.github.io/bigrobot/" />
+<link rel="alternate" hreflang="zh-CN" href="https://badhope.github.io/bigrobot/?lang=zh" />
+<link rel="alternate" hreflang="x-default" href="https://badhope.github.io/bigrobot/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="BigRobot" />
+<meta property="og:title" content="BigRobot · an AI workspace for the chat account you already own" />
+<meta property="og:description" content="Real groups, members, files and history, with a self-hosted agent that acts only within the permissions you set." />
+<meta property="og:url" content="https://badhope.github.io/bigrobot/" />
+<meta property="og:image" content="https://badhope.github.io/bigrobot/og-1200x630.png" />
+<meta property="og:locale" content="en_US" />
+<meta property="og:locale:alternate" content="zh_CN" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="BigRobot · an AI workspace for the chat account you already own" />
+<meta name="twitter:description" content="Real groups, members, files and history, with a self-hosted agent that acts only within the permissions you set." />
+<meta name="twitter:image" content="https://badhope.github.io/bigrobot/og-1200x630.png" />
+<link rel="icon" href="logo.svg" type="image/svg+xml" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "BigRobot",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, Linux, macOS, Docker",
+  "description": "Self-hosted AI workspace for an existing chat account, with tool calling, MCP, retrieval, permissions and audit.",
+  "url": "https://badhope.github.io/bigrobot/",
+  "codeRepository": "https://github.com/badhope/bigrobot",
+  "license": "https://opensource.org/licenses/MIT",
+  "programmingLanguage": ["Python", "TypeScript"],
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "sameAs": [
+    "https://gitcode.com/badhope/bigrobot",
+    "https://gitee.com/badhope/bigrobot",
+    "https://github.com/badhope/bigrobot",
+    "https://github.com/X33834/bigrobot",
+    "https://github.com/Morningstar202604/bigrobot"
+  ]
+}
+</script>
+<style>
+  :root {
+    --bg: #f7f5f0; --fg: #14211f; --muted: #5b6b67; --brand: #0e5c55;
+    --brand-2: #12756b; --card: #ffffff; --line: #e2ded4; --code: #0f1b19;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1513; --fg: #e9f2ef; --muted: #93a8a2; --card: #131f1c; --line: #22322e; --code: #08100e; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--brand-2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 22px; }
+  header { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px); background: color-mix(in srgb, var(--bg) 86%, transparent); border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; gap: 18px; min-height: 62px; }
+  .logo { display: flex; align-items: center; gap: 9px; font-weight: 700; color: var(--fg); }
+  .logo img { width: 28px; height: 28px; }
+  nav { margin-left: auto; display: flex; align-items: center; gap: 15px; font-size: 14px; color: var(--muted); flex-wrap: wrap; }
+  nav a { color: var(--muted); }
+  .lang { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .lang button { border: 0; background: transparent; color: var(--muted); padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+  .lang button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+  .hero { padding: 70px 0 46px; border-bottom: 1px solid var(--line); }
+  .kicker { font-size: 12px; letter-spacing: .13em; text-transform: uppercase; color: var(--brand-2); font-weight: 700; }
+  h1 { font-size: clamp(30px, 5vw, 50px); line-height: 1.08; letter-spacing: -.4px; margin: 14px 0 18px; max-width: 860px; }
+  .lead { font-size: clamp(16px, 2vw, 19px); color: var(--muted); max-width: 760px; margin: 0 0 26px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-weight: 600; font-size: 15px; background: var(--card); color: var(--fg); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { background: var(--brand-2); text-decoration: none; }
+  .btn:hover { text-decoration: none; border-color: var(--brand); }
+  section { padding: 48px 0; border-bottom: 1px solid var(--line); }
+  h2 { font-size: clamp(22px, 3vw, 29px); margin: 0 0 8px; letter-spacing: -.25px; }
+  .sub { color: var(--muted); margin: 0 0 24px; max-width: 760px; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: 17px 19px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .principles { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .principles h3 { margin: 0 0 5px; font-size: 16px; }
+  .principles p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; background: var(--card); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 13px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: color-mix(in srgb, var(--brand) 7%, var(--card)); }
+  pre { background: var(--code); color: #d8efe9; padding: 17px 19px; border-radius: 13px; overflow: auto; font-size: 13.5px; line-height: 1.65; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .mirrors { display: grid; gap: 11px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .mirror { display: flex; justify-content: space-between; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; font-size: 14.5px; }
+  footer { padding: 34px 0 54px; color: var(--muted); font-size: 13.5px; }
+  .zh { display: none; }
+  html[data-lang="zh"] .en { display: none; }
+  html[data-lang="zh"] .zh { display: block; }
+  html[data-lang="zh"] span.zh { display: inline; }
+  @media (max-width: 720px) { nav a:not(.keep) { display: none; } h1 { font-size: 34px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="logo" href="#top"><img src="logo.svg" alt="" /><span>BigRobot</span></a>
+    <nav>
+      <a href="#features" class="en">Features</a><a href="#features" class="zh">能力</a>
+      <a href="#principles" class="en">Principles</a><a href="#principles" class="zh">原则</a>
+      <a href="#start" class="en">Start</a><a href="#start" class="zh">开始</a>
+      <a href="#mirrors" class="en keep">Mirrors</a><a href="#mirrors" class="zh keep">镜像</a>
+      <a href="https://gitcode.com/badhope/bigrobot" class="keep">GitCode</a>
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="zh" aria-pressed="false">中文</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <div class="wrap">
+      <span class="kicker en">Self-hosted · MIT · QQ + Web</span>
+      <span class="kicker zh">自托管 · MIT · QQ + Web</span>
+      <h1 class="en">An AI workspace for the chat account you already own.</h1>
+      <h1 class="zh">把你已有的聊天账号，变成自己的 AI 工作台。</h1>
+      <p class="lead en">BigRobot takes over an existing account and shows what is really there: groups, members, files and history. An agent sits on top, with tool calling, retrieval, permissions and an audit trail.</p>
+      <p class="lead zh">BigRobot 接管一个现成账号，把真实的群、成员、文件和历史摊开；上面放一个 Agent，带工具调用、检索、权限和审计。</p>
+      <div class="cta">
+        <a class="btn primary" href="https://gitcode.com/badhope/bigrobot">Repository</a>
+        <a class="btn" href="https://gitcode.com/badhope/bigrobot/blob/main/README.md">README</a>
+        <a class="btn" href="https://gitcode.com/badhope/bigrobot/blob/main/docs/DEPLOY.md">Deploy</a>
+      </div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2 class="en">What it does</h2><h2 class="zh">能做什么</h2>
+      <p class="sub en">The account stays the centre; the agent works inside the boundaries you set.</p>
+      <p class="sub zh">账号是中心，Agent 只在你设定的边界里行动。</p>
+      <div class="grid">
+        <div class="card"><h3 class="en">Take over the account</h3><h3 class="zh">接管账号</h3><p class="en">Start the protocol, scan a QR code, keep it alive with a watchdog and restart backoff.</p><p class="zh">启动协议端、扫码登录，看门狗与退避重启维持在线。</p></div>
+        <div class="card"><h3 class="en">See what is there</h3><h3 class="zh">看得见</h3><p class="en">Group and direct history, member lists with roles, group files, notices and friends.</p><p class="zh">群聊与私聊历史、成员整表含角色、群文件、群公告、好友。</p></div>
+        <div class="card"><h3 class="en">Act with proof</h3><h3 class="zh">操作有据</h3><p class="en">Send, recall, mute, kick, edit a card, publish a notice. Risk tiers, approvals and a hash-chained audit.</p><p class="zh">发送、撤回、禁言、踢人、改名片、发公告；风险分级、审批和哈希链审计。</p></div>
+        <div class="card"><h3 class="en">Agent, not autocomplete</h3><h3 class="zh">Agent，不是自动补全</h3><p class="en">Function calling with fallback, multi-step runs, knowledge collections, reminders and future tasks.</p><p class="zh">function calling 与降级、多步执行、知识库集合、提醒与未来任务。</p></div>
+        <div class="card"><h3 class="en">Add capability without forking</h3><h3 class="zh">加能力，不改核心</h3><p class="en">Declarative HTTP packs and MCP servers join the same tool registry; channels are capability declarations.</p><p class="zh">声明式 HTTP 扩展与 MCP 进入同一套工具注册表；渠道按能力声明接入。</p></div>
+        <div class="card"><h3 class="en">Local models, no cloud</h3><h3 class="zh">本地模型，不出本机</h3><p class="en">Download a sub-2B GGUF model, run it with llama.cpp and switch in one click. The console tightens prompts for small models automatically.</p><p class="zh">下载 2B 以下 GGUF，llama.cpp 本机运行，一键切换；控制台会自动收紧小模型的提示词。</p></div>
+        <div class="card"><h3 class="en">Works without a model key</h3><h3 class="zh">没 Key 也能跑</h3><p class="en">Rules and retrieval keep the group alive instead of failing closed.</p><p class="zh">规则 + 检索继续运行，不会因为没配模型就静默。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="principles">
+    <div class="wrap">
+      <h2 class="en">Principles</h2><h2 class="zh">原则</h2>
+      <div class="principles">
+        <div><h3 class="en">Account first</h3><h3 class="zh">账号优先</h3><p class="en">A chat account is not a message endpoint. Its groups, members and files are the product surface.</p><p class="zh">聊天账号不是消息接口；群、成员和文件才是产品表面。</p></div>
+        <div><h3 class="en">Capabilities, not platform names</h3><h3 class="zh">按能力声明</h3><p class="en">The console renders from declarations. A new platform is a declaration, not a UI rewrite.</p><p class="zh">界面按声明渲染；接新平台是加声明，不是重写界面。</p></div>
+        <div><h3 class="en">Nothing pretends to work</h3><h3 class="zh">不假装成功</h3><p class="en">Missing protocol, transcription or audio support returns a real error, never a plausible fake.</p><p class="zh">缺协议、转写或音频支持时如实报错，不给一个看起来合理的假结果。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="wrap">
+      <h2 class="en">Start</h2><h2 class="zh">快速开始</h2>
+      <p class="sub en">One process serves the console and the API. QQ needs a local NapCat instance.</p>
+      <p class="sub zh">一个进程同时提供控制台和 API；QQ 需要本地 NapCat。</p>
+      <pre><code>git clone https://gitcode.com/badhope/bigrobot &amp;&amp; cd bigrobot
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+ADMIN_TOKEN=change-me .venv/bin/python -m uvicorn core.main:app --port 8010
+# open http://127.0.0.1:8010</code></pre>
+      <p class="sub" style="margin-top:16px"><span class="en">Deployment, Docker and QQ setup: </span><span class="zh">部署、Docker 与 QQ 接入：</span><a href="https://gitcode.com/badhope/bigrobot/blob/main/docs/DEPLOY.md">docs/DEPLOY.md</a></p>
+    </div>
+  </section>
+
+  <section id="mirrors">
+    <div class="wrap">
+      <h2 class="en">Mirrors</h2><h2 class="zh">镜像仓库</h2>
+      <p class="sub en">The same tree on five repositories. Pick the fastest one.</p>
+      <p class="sub zh">同一套代码同步到五个仓库，哪个快用哪个。</p>
+      <div class="mirrors">
+        <a class="mirror" href="https://gitcode.com/badhope/bigrobot"><span>GitCode · badhope/bigrobot</span><span>→</span></a>
+        <a class="mirror" href="https://gitee.com/badhope/bigrobot"><span>Gitee · badhope/bigrobot</span><span>→</span></a>
+        <a class="mirror" href="https://github.com/badhope/bigrobot"><span>GitHub · badhope/bigrobot</span><span>→</span></a>
+        <a class="mirror" href="https://github.com/X33834/bigrobot"><span>GitHub · X33834/bigrobot</span><span>→</span></a>
+        <a class="mirror" href="https://github.com/Morningstar202604/bigrobot"><span>GitHub · Morningstar202604/bigrobot</span><span>→</span></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="en">BigRobot is MIT licensed. NapCat is an unofficial protocol client under its own licence; review it and the platform's risk-control policy before commercial use.</p>
+    <p class="zh">BigRobot 采用 MIT 许可。NapCat 是自定义许可的非官方协议端，商用前请复核其 LICENSE 与平台风控政策。</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var html = document.documentElement;
+  var params = new URLSearchParams(location.search);
+  var saved = params.get('lang') || localStorage.getItem('bigrobot-site-lang') || 'en';
+  function setLang(lang) {
+    var zh = lang === 'zh';
+    html.setAttribute('data-lang', zh ? 'zh' : 'en');
+    html.setAttribute('lang', zh ? 'zh-CN' : 'en');
+    document.querySelectorAll('[data-set-lang]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', String(btn.getAttribute('data-set-lang') === (zh ? 'zh' : 'en')));
+    });
+  }
+  setLang(saved === 'zh' ? 'zh' : 'en');
+  document.querySelectorAll('[data-set-lang]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var lang = btn.getAttribute('data-set-lang');
+      setLang(lang);
+      localStorage.setItem('bigrobot-site-lang', lang);
+      var url = new URL(location.href);
+      if (lang === 'zh') url.searchParams.set('lang', 'zh'); else url.searchParams.delete('lang');
+      history.replaceState(null, '', url);
+    });
+  });
+})();
+</script>
+</body>
+</html>

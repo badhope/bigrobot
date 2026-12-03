@@ -1,0 +1,79 @@
+__pycache__/
+*.pyc
+.venv/
+.aqg/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+.env
+node_modules/
+dist/
+.pytest_cache/
+*.log
+htmlcov/
+layout_audit.json
+coverage.xml
+.coverage
+
+# 执行器策略（本机路径，不共享）
+/policy.json
+
+# 运行时锁文件（知识库跨进程写锁）
+*.lock
+
+# 演示数据库（scripts/seed_demo.py 生成，不入库）
+.demo/
+
+# 本地工作记录（会话记忆/同步脚本，仅本机）
+.workbuddy/
+
+# 执行器覆盖前备份
+*.zksave
+*.zktmp
+
+# ZCode 插件运行态
+.v2c/
+
+# 临时文件
+.tmp/
+
+# 覆盖率/缓存产物
+.coverage
+.ruff_cache/
+
+# 运行日志（默认 logs/app.log）
+logs/
+
+# 评测与自问自答产物（一次性验证数据）
+/out/
+
+# 本机部署产物（NapCat Shell、运行日志、凭据缓存）
+.local/
+
+# 构建产物（scripts/build_exe.py 生成，不入库）
+dist-exe/
+build/
+*.spec.bak
+
+# pip install -e . 产生的元数据
+*.egg-info/
+
+# 打包/冒烟测试的临时目录
+.tmp/
+
+# 演示视频原片只在本机保留，不入库（README 用 demo.gif）
+docs/media/*.webm
+docs/media/*.mp4
+
+# 运行时数据（数据库 / 扩展安装目录 / 回收站）
+/data/
+
+# 本机验证截图与临时产物
+/artifacts/
+
+# 运行时密钥/日志，绝不入库
+.runtime/
+
+# 执行器实例本地策略（由部署生成）
+executor/policy.json

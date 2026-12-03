@@ -1,0 +1,2446 @@
+"""FastAPI 核心：访客 Web API（旧版前端兼容）+ 渠道摄取 /v1/ingest + 坐席工作台 + 管理面。"""
+import asyncio
+import json
+import logging
+import os
+import secrets
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
+
+from core import config, events_log, executor_client, guardrail, llm, local_models, memory as memory_mod, net, pipeline, ratelimit, retrieval, security, sessions, store, tools as tools_mod
+from core import version as version_mod
+from core.api import deps
+from core.actions import authz as actions_authz
+from core.actions import client as actions_client
+from core.actions import registry as actions_registry
+from core.actions import service as actions_service
+
+logger = logging.getLogger("core")
+ev = logging.getLogger("cs.events")
+
+# ---- 入参体积护栏（模块级常量，便于配置与测试覆盖）----
+# 图片 base64 上限（约 6MB 原始图；与 llm._build_messages 的可接受范围一致）
+MAX_IMAGE_B64_CHARS = int(os.environ.get("MAX_IMAGE_B64_CHARS", str(8_000_000)))
+# 单条文本硬上限（pipeline 还会按 max_message_len 截断，这里挡住恶意超大 payload）
+MAX_TEXT_CHARS = int(os.environ.get("MAX_TEXT_CHARS", "20000"))
+# 知识库批量导入单次条目数上限
+MAX_KB_IMPORT_ITEMS = int(os.environ.get("MAX_KB_IMPORT_ITEMS", "2000"))
+
+
+def _parse_kb_blocks(raw: str) -> list[tuple[str, str]]:
+    """批量导入文本 → [(标题, 答案)]，自动识别两种格式：
+
+    - 标题模式：以 ## / ### 开头的行为条目标题，其后所有内容（可含空行）为答案
+    - 分块模式：空行分隔的块，块内首行为标题，其余行为答案
+    """
+    raw = (raw or "").replace("\r\n", "\n").strip()
+    if not raw:
+        return []
+    lines = raw.split("\n")
+    blocks: list[tuple[str, str]] = []
+    if any(ln.lstrip().startswith(("## ", "### ")) for ln in lines):
+        title: str | None = None
+        body: list[str] = []
+        for ln in lines:
+            ls = ln.strip()
+            if ls.startswith(("## ", "### ")):
+                if title is not None:
+                    blocks.append((title, "\n".join(body).strip()))
+                title, body = ls.lstrip("#").strip(), []
+            elif title is not None:
+                body.append(ln)
+        if title is not None:
+            blocks.append((title, "\n".join(body).strip()))
+    else:
+        title, body = None, []
+        for ln in lines:
+            if not ln.strip():
+                if title is not None:
+                    blocks.append((title, "\n".join(body).strip()))
+                    title, body = None, []
+            elif title is None:
+                title = ln.strip()
+            else:
+                body.append(ln)
+        if title is not None:
+            blocks.append((title, "\n".join(body).strip()))
+    return [(t, a) for t, a in blocks if t]
+
+
+# WebSocket 连接中心已抽到 core/ws_hub.py；这里保留同名导出保证既有引用（
+# tests/test_performance.py 直接 import Hub / hub）与调用方无需改动。
+from core.ws_hub import Hub, hub  # noqa: E402,F401  (Hub 供既有测试/调用方 import)
+
+
+def require_admin(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    token = security.admin_token()
+    if not token:
+        # 安全默认：ADMIN_TOKEN 未设置时管理接口一律禁用（不再开发模式裸奔）
+        raise HTTPException(
+            503,
+            "ADMIN_TOKEN 未配置：管理接口已禁用。请在环境变量设置强随机令牌（openssl rand -hex 32）后重启。",
+        )
+    if security.constant_time_equals(x_admin_token, token):
+        return
+    try:
+        from core import remote
+        if remote.validate(x_admin_token or ""):
+            return
+    except Exception:
+        pass
+    raise HTTPException(401, "需要管理员令牌")
+
+
+def _is_admin_token(raw: str | None) -> bool:
+    tok = security.admin_token()
+    if bool(tok) and security.constant_time_equals(raw or "", tok):
+        return True
+    # 手机远控换来的临时令牌也按管理员处理；停止/过期后立即失效
+    try:
+        from core import remote
+        return remote.validate(raw or "")
+    except Exception:
+        return False
+
+
+def require_channel(x_channel_token: str | None = Header(default=None, alias="X-Channel-Token")):
+    """渠道端点共享密钥：未设置 CHANNEL_TOKEN 时直接 503，防公网伪造消息/刷 LLM 成本。"""
+    token = os.environ.get("CHANNEL_TOKEN", "").strip()
+    if not token:
+        raise HTTPException(
+            503,
+            "CHANNEL_TOKEN 未配置：渠道摄取已禁用。请在环境变量设置强随机令牌后重启。",
+        )
+    if not security.constant_time_equals(x_channel_token, token):
+        raise HTTPException(401, "需要渠道令牌")
+
+
+def _require_session_secret(sid: str, x_session_secret: str | None = Header(default=None, alias="X-Session-Secret")):
+    """web 访客会话归属校验：sid + secret 双因子。渠道会话（QQ 等，由 CHANNEL_TOKEN 保护）不经过此依赖。"""
+    if not store.check_session_secret(sid, x_session_secret or ""):
+        raise HTTPException(401, "会话无效或归属校验失败")
+
+
+def _require_admin_or_session(
+    sid: str,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+    x_session_secret: str | None = Header(default=None, alias="X-Session-Secret"),
+):
+    """只读会话内容的双重授权：管理员令牌（控制台/坐席查看任意会话）或访客自己的 secret。
+
+    渠道会话（QQ）创建时没有 secret，坐席台必须靠管理员令牌才能回放对话；
+    写操作（发消息/升级/反馈）仍只认 secret，避免拿管理员令牌代替访客身份。
+    """
+    if _is_admin_token(x_admin_token):
+        return
+    if not store.check_session_secret(sid, x_session_secret or ""):
+        raise HTTPException(401, "会话无效或需要管理员令牌")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    store.init_db()
+    if retrieval.seed_kb_if_missing():
+        logger.info("knowledge base seeded to %s", retrieval.KB_PATH)
+    applied = net.apply()
+    logger.info("DNS overrides applied: %s (LLM_HOSTS set=%s)", applied, bool(os.environ.get("LLM_HOSTS")))
+    events_log.attach()
+    app.state.gateway_channels = {}
+    if not security.admin_token():
+        logger.warning(
+            "ADMIN_TOKEN 未设置：所有 /api/admin/* 与坐席接口已禁用（503）。生产部署必须设置。"
+        )
+    if not os.environ.get("CHANNEL_TOKEN", "").strip():
+        logger.warning(
+            "CHANNEL_TOKEN 未设置：/v1/ingest 与网关心跳已禁用（503）。生产部署必须设置。"
+        )
+    app.state.limiter = ratelimit.SQLiteRateLimiter()
+    # 本地模型是主进程的子进程；重启后按已保存的 local_model_id 自动拉回，
+    # 否则 config 还指着死掉的 18082，用户一聊天就超时。
+    try:
+        _local_resume = local_models.resume_server()
+        if _local_resume.get("resumed"):
+            logger.info("local model resumed: %s on %s", _local_resume.get("model_id"),
+                        _local_resume.get("base_url"))
+    except Exception as exc:  # noqa: BLE001 - 模型恢复失败不能阻塞控制台启动
+        logger.warning("local model resume failed: %s: %s", type(exc).__name__, str(exc)[:200])
+
+    # 提醒调度：到点主动推回原渠道（QQ 群/私聊 or 网页会话）
+    from core import future_tasks, reminders
+
+    _rem_stop = asyncio.Event()
+    _rem_task = asyncio.create_task(reminders.run_forever(_rem_stop))
+    _ft_stop = asyncio.Event()
+    _ft_task = asyncio.create_task(future_tasks.run_forever(_ft_stop))
+    try:
+        yield
+    finally:
+        _rem_stop.set()
+        _ft_stop.set()
+        for task in (_rem_task, _ft_task):
+            try:
+                await asyncio.wait_for(task, timeout=5)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                task.cancel()
+    # 退出时先停本地模型，避免它变成孤儿进程继续占内存。
+    try:
+        local_models.stop_server()
+    except Exception:
+        pass
+    # 退出时关闭共享 HTTP 连接池，避免资源泄漏
+    try:
+        from core import http_pool
+
+        await http_pool.close_all()
+    except Exception:
+        pass
+
+
+def create_app() -> FastAPI:
+    # /docs 与 /openapi.json 默认公开会把全部端点、参数结构、内部枚举送出去。
+    # 本地开发需要时显式 BIGROBOT_DOCS=1，生产默认关闭。
+    docs_on = os.environ.get("BIGROBOT_DOCS", "").strip().lower() in ("1", "true", "yes", "on")
+    app = FastAPI(
+        title="BigRobot Secretary Core",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_on else None,
+        redoc_url="/redoc" if docs_on else None,
+        openapi_url="/openapi.json" if docs_on else None,
+    )
+    cors_env = os.environ.get("BIGROBOT_CORS_ORIGINS", "").strip()
+    if cors_env:
+        origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+    else:
+        # 安全默认：不再 * 全开。开发模式默认放行 vite dev server；生产必须显式配置。
+        origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "X-Admin-Token", "X-Channel-Token", "X-Session-Secret", "X-Agent-Token", "Content-Type"],
+    )
+
+    # 压缩：前端主包 557KB（echarts）、vendor 204KB，不压缩在弱网下首屏要等数秒。
+    # 只压 >1KB 的响应，SSE 流不在此列（StreamingResponse 本身不带 Content-Length）。
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    # 安全响应头：此前一个都没有（缺 CSP/X-Frame/Referrer-Policy 等，点击劫持与
+    # 跨站 referer 泄露都没有防护）。CSP 需要 'unsafe-inline' 兼容 Vite 注入的样式；
+    # connect-src 'self' 够用（前端只连同源 API/WS）。
+    @app.middleware("http")
+    async def _metrics_mw(request: Request, call_next):
+        import time as _time
+
+        from core import metrics as _metrics
+        from core import request_id as _rid
+
+        rid = _rid.set_request_id(request.headers.get("X-Request-ID"))
+        # contextvar 在异常穿透到最外层 ServerErrorMiddleware 时已被重置
+        # （用户中间件先退出），而 request.state 的生命周期覆盖整个请求，
+        # 两者都记一份：日志仍走 contextvar，500 响应头走 state。
+        request.state.request_id = rid
+        started = _time.perf_counter()
+        _metrics.IN_FLIGHT.inc()
+        try:
+            response = await call_next(request)
+        except Exception:
+            _metrics.record_request(request.method, request.url.path, 500,
+                                    _time.perf_counter() - started)
+            raise
+        finally:
+            _metrics.IN_FLIGHT.dec()
+        _metrics.record_request(request.method, request.url.path, response.status_code,
+                                _time.perf_counter() - started)
+        # 回写关联 ID：前端报错提示可带上，服务端日志可按它精确定位
+        response.headers["X-Request-ID"] = rid
+        return response
+
+    @app.exception_handler(Exception)
+    async def _unhandled_exc(request: Request, exc: Exception):
+        """未捕获异常统一出口：日志带 request_id，响应不回显堆栈（防信息泄露）。
+
+        只能有一个 handler：FastAPI 的 exception_handlers 是以异常类为键的字典，
+        注册第二个会静默覆盖第一个（曾经如此，导致 500 响应既没有 request_id
+        也没有 X-Request-ID 头，现场排障时无法把报错和日志对上）。
+        """
+        from core import request_id as _rid
+
+        # 优先取中间件写在 state 上的值：异常走到这里时 contextvar 已随中间件退出而失效
+        rid = getattr(request.state, "request_id", "") or _rid.current_request_id()
+        ev.error("unhandled %s %s rid=%s: %s: %s", request.method, request.url.path,
+                 rid, type(exc).__name__, str(exc)[:300])
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "服务内部错误", "request_id": rid},
+            headers={"X-Request-ID": rid} if rid else None,
+        )
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics_endpoint():
+        """Prometheus 文本格式指标。生产应只对监控网段开放（反代层限制）。"""
+        from fastapi.responses import PlainTextResponse
+
+        from core import metrics as _metrics
+
+        return PlainTextResponse(_metrics.render(), media_type="text/plain; version=0.0.4")
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if not request.url.path.startswith(("/assets/", "/docs", "/redoc")):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: blob:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+                "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'",
+            )
+        return response
+
+    class NewSession(BaseModel):
+        # 不传 visitor_id 时由服务端生成随机 id：所有匿名访客共用 "anonymous"
+        # 会把彼此的长期记忆串在一起（已复现）。
+        visitor_id: str = ""
+        # 首次声明某个 visitor_id 时服务端下发令牌；复用同一 id 必须出示它，
+        # 否则任何访客自报别人的 id 就能读到对方记忆与欢迎语（已复现）。
+        visitor_token: str = ""
+
+    class MessageIn(BaseModel):
+        content: str
+        image: str | None = None
+        # 网页上传文档：data URL + 原始文件名（服务端解析，不落磁盘）
+        file_name: str = ""
+        file_data: str | None = None
+        # 联网搜索：由前端开关传入
+        web_search: bool = False
+        # 重新生成：复用上一条访客消息，不再重复落库
+        regenerate: bool = False
+
+    class BrowserOpenIn(BaseModel):
+        url: str
+        wait_until: str = "domcontentloaded"
+        timeout: str = "20"
+
+    class RemoteStartIn(BaseModel):
+        mode: str = "auto"
+
+    class RemotePairIn(BaseModel):
+        token: str
+        device_name: str = "手机"
+
+    class FeedbackIn(BaseModel):
+        message_id: int | None = None
+        rating: str
+        comment: str = ""
+
+    class ConfigIn(BaseModel):
+        config: dict
+
+    class ToolIn(BaseModel):
+        id: str
+        name: str = ""
+        desc: str = ""
+        args_json: dict = {}
+        enabled: bool = True
+
+    class RuleIn(BaseModel):
+        expr: str
+        action: str = "block"
+        enabled: bool = True
+
+    class KbIn(BaseModel):
+        id: str
+        text: str = ""
+        title: str = ""
+        answer: str = ""
+        tags: list[str] = []
+
+    class KbImportIn(BaseModel):
+        text: str
+        replace: bool = False
+
+    class KbTestIn(BaseModel):
+        query: str
+
+    class IngestIn(BaseModel):
+        channel_type: str
+        channel_user_id: str
+        group_id: str | None = None
+        text: str
+        display_name: str = ""
+        image_b64: str | None = None
+        # 群聊氛围：@ 之前群里最近几条闲聊（网关收集）；群名由网关 get_group_info 提供
+        ambient: list[str] | None = None
+        group_name: str = ""
+        # 触发消息的 OneBot message_id（模型可以用它做「点赞这条/撤回这条/设精华」）
+        message_id: str = ""
+        # 收到这条消息的那个机器人账号（OneBot self_id）。有了它，会话才知道自己属于哪个号：
+        # 同一个群被两个号同时监听时，历史不会混成一条。
+        self_id: str = ""
+
+    class EventIn(BaseModel):
+        kind: str
+        event_type: str
+        channel_type: str = "qq_group"
+        channel_user_id: str = ""
+        group_id: str | None = None
+        message_id: str = ""
+        operator_id: str = ""
+        self_id: str = ""
+        payload: dict = {}
+
+    # ---- 入参体积护栏（统一实现见 core/api/deps.py）----
+    _check_payload = deps.check_payload
+
+    class HeartbeatIn(BaseModel):
+        gateway: str
+        status: str = "online"
+        detail: dict = {}
+
+    @app.get("/healthz")
+    def healthz():
+        """存活探针（liveness）：只证明进程还在跑，不碰 DB/网络。
+
+        容器编排用它判断"要不要重启"；把依赖检查放进来会导致
+        DB 抖动时容器被反复杀掉重启（存活探针语义被误用，业界典型事故）。
+
+        同时回传版本号，便于运维确认"正在跑的是哪个发布"——版本读取是纯内存操作，
+        不引入任何依赖，不违反存活探针语义。
+        """
+        return {"ok": True, "version": version_mod.VERSION}
+
+    def _search_available() -> bool:
+        try:
+            from core import websearch
+
+            return websearch.available()
+        except Exception:
+            return False
+
+    @app.get("/readyz")
+    def readyz():
+        """就绪探针（readiness）：检查 DB 可读写、静态资源、调度器等真实依赖。
+
+        失败返回 503，编排侧据此把实例从负载均衡摘掉，而不是重启它。
+        """
+        from fastapi.responses import JSONResponse
+
+        checks: dict[str, object] = {}
+        ok = True
+        try:
+            with store.get_conn() as conn:
+                conn.execute("SELECT 1").fetchone()
+            checks["db"] = {"ok": True, "schema_version": store.schema_version()}
+        except Exception as e:
+            ok = False
+            checks["db"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        try:
+            checks["kb"] = {"ok": True, "entries": len(retrieval.load_kb())}
+        except Exception as e:
+            ok = False
+            checks["kb"] = {"ok": False, "error": type(e).__name__}
+        try:
+
+            checks["metrics"] = {"ok": True, "backend": "prometheus_client"}
+        except Exception:
+            checks["metrics"] = {"ok": False}
+        checks["llm"] = {"configured": bool(config.get_config().get("llm", {}).get("has_key"))}
+        checks["search"] = {"configured": _search_available()}
+        body = {"ok": ok, "checks": checks}
+        return JSONResponse(body, status_code=200 if ok else 503)
+
+    def _preflight(sid: str, text: str, visitor_key: str) -> None:
+        """入口侧注入检测与审计落库。所有入口（渠道/非流式/流式）都必须先过一次。"""
+        inj, inj_action = guardrail.detect_injection(text or "")
+        if inj:
+            store.log_injection(sid, visitor_key, text, inj, inj_action or "block")
+            if (inj_action or "block") == "block":
+                ev.warning(f"guardrail block visitor={visitor_key} hit={inj!r}")
+
+    def _remember(visitor_key: str, text: str, reply) -> None:
+        """写入最近话题与偏好沉淀。
+
+        两种情况必须跳过：
+        1. 本轮就是 opt-out 语句（否则把"别记我"又存回去）
+        2. 该访客此前已 opt-out（持久化标记，否则会话内还会继续记录）
+        """
+        if not text or getattr(reply, "opt_out", False):
+            return
+        if store.memory_opted_out(visitor_key):
+            return
+        store.set_memory(visitor_key, "last_topic", text[:50])
+        memory_mod.capture(text, visitor_key, config.get_config())
+
+    def _safe_reply(error: Exception) -> "pipeline.AgentReply":
+        """管线内部异常时的兜底回复。
+
+        用户不该因为一次模型/网络故障看到 500，也不能看到沉默——统一给可重试话术并留日志。
+        """
+        ev.error("pipeline failed: %s: %s", type(error).__name__, str(error)[:200])
+        return pipeline.AgentReply(
+            text="抱歉，刚才处理时出了点问题，你再说一遍？",
+            confidence=0.0,
+            escalate=True,
+            escalate_reason="pipeline_error",
+            mode="fallback",
+        )
+
+    def _media_for_store(tool_result) -> dict | None:
+        """只落图片/表情的展示字段；整包 tool_result 里还有渠道私有参数，不能进历史。"""
+        if not isinstance(tool_result, dict):
+            return None
+        data = tool_result.get("image_data_url") or ""
+        url = tool_result.get("url") or ""
+        # 单条消息最多留 300KB 的 data URL，超了只留 url，避免 SQLite 被大图撑爆。
+        if data and len(data) > 300_000:
+            data = ""
+        if not data and not url:
+            return None
+        return {"image_data_url": data, "url": url}
+
+    def _is_human_handled(sid: str) -> bool:
+        """会话是否已由坐席在控制台实际接管。
+
+        只有「agent_handled」（真有人在控制台接管）才让机器人停嘴。
+        旧实现把 visitor_requested / feedback_not_helpful / image_needs_human /
+        output_guardrail 也当成停嘴条件——这里没有客服团队，一旦触发这些原因
+        机器人就永久沉默，用户只能看到空气。
+        """
+        sess = store.get_session(sid)
+        return bool(sess and sess["status"] == "agent_handled")
+
+    async def _route_to_operator(sid: str, text: str, image: str | None, visitor_key: str,
+                                account_id: str = "") -> None:
+        """坐席接管期间：消息只落库并推给坐席台，不进入 AI 管线。"""
+        _preflight(sid, text, visitor_key)
+        content = text or "（附图）"
+        store.add_message(sid, "visitor", content, account_id=account_id or None)
+        await hub.broadcast_to_operators({
+            "type": "visitor_message", "session_id": sid,
+            "content": content, "has_image": bool(image), "visitor_id": visitor_key,
+        })
+        ev.info(f"visitor message routed to operator session={sid[:8]}")
+
+    async def _handle_inbound(sid: str, text: str, image: str | None, visitor_key: str,
+                              web_search: bool = False,
+                              file_name: str = "", file_data: str | None = None,
+                              ambient: list[str] | None = None, group_name: str = "",
+                              channel_type: str = "", channel_user_id: str = "",
+                              group_id: str | None = None, message_id: str = "",
+                              account_id: str = "", is_admin: bool = False):
+        _preflight(sid, text, visitor_key)
+        ev.info(f"ingest visitor={visitor_key} text={text[:60]}")
+        # 管线只需要最近若干轮：全量读取会让长会话的上下文构建从 18ms 涨到 37ms。
+        # 取 60 条（约 30 轮）足够 history_turns 默认 10 轮 + 相关性筛选回溯。
+        history = store.get_messages(sid, limit=60, include_deleted=False)
+        # 新会话（TTL 到期被换掉）时 history 是空的：补一段「同一渠道上一条会话」的尾巴，
+        # 让机器人至少知道刚才聊到哪，不用用户重新交代（用户明确要求「别老是回顾不了」）。
+        if not history:
+            try:
+                prev = store.prev_session_messages(visitor_key, sid, limit=6)
+                if prev:
+                    history = prev
+            except Exception:  # 兜底失败不影响主流程
+                pass
+        visitor_msg_id = store.add_message(
+            sid, "visitor", text or (f"（附件：{file_name}）" if file_name else "（附图）"),
+            external_id=message_id or None, account_id=account_id or None)
+        try:
+            reply = await pipeline.run(
+                pipeline.ChannelMessage(text=text, image_b64=image or "", web_search=web_search,
+                                        file_name=file_name, file_data=file_data or "",
+                                        ambient=ambient or [], group_name=group_name,
+                                        channel_type=channel_type or "webchat",
+                                        channel_user_id=channel_user_id or visitor_key,
+                                        group_id=group_id, message_id=message_id,
+                                        session_id=sid, account_id=account_id,
+                                        is_admin=is_admin),
+                history,
+                visitor_key,
+            )
+        except Exception as e:  # 管线内部异常不能变成 500，也不能让访客干等
+            reply = _safe_reply(e)
+        msg_id = store.add_message(sid, "agent", reply.text, refs=reply.citations,
+                                   tool_used=reply.tool_used, thought=reply.thought,
+                                   account_id=account_id or None,
+                                   media=_media_for_store(reply.tool_result))
+        ev.info(
+            f"reply session={sid[:8]} mode={reply.mode} tool={reply.tool_used} "
+            f"escalate={reply.escalate} citations={reply.citations}"
+        )
+        ticket_id = None
+        if reply.escalate:
+            store.mark_escalated(sid, reply.escalate_reason or "escalate")
+            ticket_id = store.create_ticket(sid)
+            ev.warning(f"escalate session={sid[:8]} reason={reply.escalate_reason} ticket={ticket_id}")
+            await hub.broadcast_to_operators(
+                {"type": "new_pending", "session_id": sid, "ticket_id": ticket_id, "reason": reply.escalate_reason}
+            )
+        _remember(visitor_key, text, reply)
+        return reply, msg_id, ticket_id, visitor_msg_id
+
+    def _last_visitor_text(history: list[dict]) -> str:
+        """取最近一条访客消息作为重新生成的问题。
+
+        不能直接用请求体里的 content：否则调用方可以「重新生成」一个从未出现在
+        对话里的问题，而会话记录中没有对应提问（数据不一致）。
+        """
+        for m in reversed(history):
+            if m.get("role") == "visitor" and (m.get("content") or "").strip():
+                return str(m["content"]).strip()
+        return ""
+
+    async def _regenerate_inbound(sid: str, text: str, image: str | None, visitor_key: str,
+                                  history_limit: int = 60, web_search: bool = False,
+                                  file_name: str = "", file_data: str | None = None,
+                                  is_admin: bool = False):
+        """重新生成：只追加新的 Agent 回答，不重复落访客消息。"""
+        history = store.get_messages(sid, limit=history_limit, include_deleted=False)
+        # 问题以会话记录为准，忽略客户端传入的 content（防伪造提问）
+        text = _last_visitor_text(history) or text
+        _preflight(sid, text, visitor_key)
+        # 最后一条若已经是 agent 回答，回放时把它排除，避免模型看到旧答案自我复制
+        if history and history[-1].get("role") == "agent":
+            history = history[:-1]
+        reply = await pipeline.run(
+            pipeline.ChannelMessage(text=text, image_b64=image or "", web_search=web_search,
+                                    is_admin=is_admin),
+            history,
+            visitor_key,
+        )
+        msg_id = store.add_message(sid, "agent", reply.text, refs=reply.citations,
+                                   tool_used=reply.tool_used, thought=reply.thought,
+                                   media=_media_for_store(reply.tool_result))
+        ticket_id = None
+        if reply.escalate:
+            store.mark_escalated(sid, reply.escalate_reason or "escalate")
+            ticket_id = store.create_ticket(sid)
+        return reply, msg_id, ticket_id
+
+    _TIME_SENSITIVE_RE = __import__("re").compile(
+        r"(今天|今日|昨天|最新|新闻|热点|行情|股价|金价|油价|汇率|比分|"
+        r"刚发布|发布会|上市|多少钱|价格|涨了|跌了|政策|通报|今年)"
+    )
+
+    def _needs_web(text: str) -> bool:
+        """群消息没有前端开关：带时效词的提问自动联网，免得拿旧知识硬答。"""
+        try:
+            from core import websearch
+            if not websearch.available():
+                return False
+        except Exception:
+            return False
+        return bool(_TIME_SENSITIVE_RE.search(text or ""))
+
+    @app.post("/v1/ingest", dependencies=[Depends(require_channel)])
+    async def ingest(body: IngestIn):
+        text = (body.text or "").strip()
+        if not text and not body.image_b64:
+            raise HTTPException(400, "消息内容不能为空")
+        _check_payload(text, body.image_b64)
+        # 访客键必须带上 chat_key：不同群同名用户、尤其新会话回捞上一条尾巴时，
+        # 否则会把 A 群的上下文带到 B 群（用户已复现跨群串台）。
+        identity = f"{body.channel_type}:{(body.group_id or body.channel_user_id)}:{body.channel_user_id}"
+        limiter: security.RateLimiter = app.state.limiter
+        if not limiter.allow(identity):
+            raise HTTPException(429, "请求过于频繁，请稍后再试")
+        chat_key = body.group_id or body.channel_user_id
+        # 渠道准入（chatgpt-on-wechat 群白名单对标）：开启后白名单外的群一律静默不答。
+        # fail-closed：开启但名单为空 = 谁都不答（旧实现 allow 为空时全放行，
+        # 界面上写着"白名单已开启"实际却对任何群都应答，是最容易踩的安全假象）。
+        ch_cfg = config.get_config().get("channels", {})
+        if body.group_id and ch_cfg.get("allowlist_enabled"):
+            allow = [str(g).strip() for g in (ch_cfg.get("group_allowlist") or []) if str(g).strip()]
+            if str(body.group_id) not in allow:
+                ev.info(f"group {body.group_id} not in allowlist, dropped")
+                return {
+                    "session_id": "", "message_id": None, "ticket_id": None,
+                    "reply": {"text": "", "citations": [], "confidence": 0.0,
+                              "escalate": False, "escalate_reason": "",
+                              "mode": "not_allowed", "tool_used": None,
+                              "tool_result": None, "thought": ""},
+                }
+        account = sessions.canonical_account(body.channel_type, body.self_id.strip())
+        channel = f"{body.channel_type}:{chat_key}"
+        # 群记忆模式：group=全群共享（默认），member=每个群友独立一段记忆。
+        # 社区里两种流派都有（LangBot 默认每成员独立），用环境变量切换，不改变默认行为。
+        if body.group_id and (os.environ.get("GROUP_MEMORY_MODE", "group").lower() == "member"):
+            channel = f"{channel}:{body.channel_user_id}"
+        # 访客身份也按机器人账号分桶：同一人在两个号上的记忆/档案不串。
+        identity = sessions.scoped_visitor(identity, channel, account)
+        sid = sessions.resolve_session(channel, identity, account_id=account)
+        # 平台重推同一条消息必须幂等：网关内存去重只覆盖进程存活期，
+        # 重启/重连后平台补发同 message_id 会再答一遍（社区常见问题）。
+        if body.message_id and store.find_external_message(sid, str(body.message_id)):
+            ev.info(f"duplicate message dropped session={sid[:8]} mid={body.message_id}")
+            return {
+                "session_id": sid, "message_id": None, "ticket_id": None,
+                "reply": {"text": "", "citations": [], "confidence": 0.0,
+                          "escalate": False, "escalate_reason": "",
+                          "mode": "duplicate", "tool_used": None,
+                          "tool_result": None, "thought": ""},
+            }
+        if _is_human_handled(sid):
+            # 已由坐席接管：机器人不回话，消息落库并推给坐席台
+            await _route_to_operator(sid, text, body.image_b64, identity, account_id=account or "")
+            return {
+                "session_id": sid, "message_id": None, "ticket_id": None,
+                "reply": {"text": "", "citations": [], "confidence": 0.0,
+                          "escalate": False, "escalate_reason": "",
+                          "mode": "human", "tool_used": None,
+                          "tool_result": None, "thought": ""},
+            }
+        reply, msg_id, ticket_id, _visitor_msg_id = await _handle_inbound(
+            sid, text, body.image_b64, identity,
+            ambient=body.ambient or [], group_name=body.group_name or "",
+            channel_type=body.channel_type, channel_user_id=body.channel_user_id,
+            group_id=body.group_id, message_id=body.message_id,
+            account_id=account or "", web_search=_needs_web(text))
+        return {
+            "session_id": sid,
+            "account_id": account or "",
+            "message_id": msg_id,
+            "ticket_id": ticket_id,
+            "reply": {
+                "text": reply.text,
+                "citations": reply.citations,
+                "confidence": reply.confidence,
+                "escalate": reply.escalate,
+                "escalate_reason": reply.escalate_reason,
+                "mode": reply.mode,
+                "tool_used": reply.tool_used,
+                "tool_result": reply.tool_result,
+                "thought": reply.thought,
+            },
+        }
+
+    class AnnotationIn(BaseModel):
+        question: str
+        answer: str
+
+    class AnnotationUpIn(BaseModel):
+        question: str | None = None
+        answer: str | None = None
+        enabled: bool | None = None
+
+    class ChannelResetIn(BaseModel):
+        channel_type: str
+        channel_user_id: str
+        group_id: str | None = None
+        self_id: str = ""
+
+    # ---- 标注回复（Dify annotations 对标）：命中标准答案直接回复 ----
+    @app.get("/api/annotations", dependencies=[Depends(require_admin)])
+    def annotations_list():
+        return {"annotations": store.annotations_list()}
+    @app.post("/api/annotations", dependencies=[Depends(require_admin)])
+    def annotations_create(body: AnnotationIn):
+        q = body.question.strip()
+        a = body.answer.strip()
+        if not q or not a:
+            raise HTTPException(400, "问题与答案都不能为空")
+        if len(q) > 500 or len(a) > 4000:
+            raise HTTPException(400, "问题或答案过长（问 ≤500 字，答 ≤4000 字）")
+        ann = store.annotation_create(q, a)
+        store.append_audit("admin", "annotation.created", {"id": ann["id"]})
+        return {"annotation": ann}
+
+    @app.put("/api/annotations/{aid}", dependencies=[Depends(require_admin)])
+    def annotations_update(aid: int, body: AnnotationUpIn):
+        ann = store.annotation_update(aid, body.question, body.answer, body.enabled)
+        if not ann:
+            raise HTTPException(404, "标注不存在")
+        store.append_audit("admin", "annotation.updated", {"id": aid})
+        return {"annotation": ann}
+
+    @app.delete("/api/annotations/{aid}", dependencies=[Depends(require_admin)])
+    def annotations_delete(aid: int):
+        if not store.annotation_delete(aid):
+            raise HTTPException(404, "标注不存在")
+        store.append_audit("admin", "annotation.deleted", {"id": aid})
+        return {"ok": True}
+
+    # ---- 频道会话重置（AstrBot /reset 对标）：只清对话上下文，保留长期记忆 ----
+    @app.post("/v1/channel/reset", dependencies=[Depends(require_channel)])
+    async def channel_reset(body: ChannelResetIn):
+        chat_key = body.group_id or body.channel_user_id
+        channel = f"{body.channel_type}:{chat_key}"
+        acct = sessions.canonical_account(channel, body.self_id) or ""
+        removed = store.delete_channel_session(channel, acct)
+        ev.info(f"channel reset {channel} account={acct or '-'} (mapping removed: {removed})")
+        return {"ok": True, "reset": True, "channel": channel, "account_id": acct}
+
+    # ---- 坐席内部备注（Chatwoot 对标）：团队可见，访客不可见 ----
+    @app.get("/api/operator/notes/{sid}", dependencies=[Depends(require_admin)])
+    def operator_notes_list(sid: str):
+        return {"notes": store.notes_list(sid)}
+
+    class NoteIn(BaseModel):
+        content: str
+
+    @app.post("/api/operator/notes/{sid}", dependencies=[Depends(require_admin)])
+    def operator_notes_add(sid: str, body: NoteIn):
+        content = body.content.strip()
+        if not content:
+            raise HTTPException(400, "备注内容不能为空")
+        if len(content) > 2000:
+            raise HTTPException(400, "备注过长（≤2000 字）")
+        note = store.notes_add(sid, "operator", content)
+        store.append_audit("operator", "session.note_added", {"session_id": sid})
+        return {"note": note}
+
+    # ---- 角色预设（单一事实源在 core/personas.py，前端只渲染不再复制文案）----
+
+    @app.get("/api/personas", dependencies=[Depends(require_admin)])
+    def personas_list():
+        """预设角色列表。with_persona=false 时只返回元信息（列表页省流量）。
+
+        额外返回 ``has_card`` 与 ``card_summary``：控制台要能让用户看见
+        "这个角色有没有完整设定"，而不是点进去才发现只有两行字。
+        """
+        from core import personas
+        from core.character import load_all
+
+        data = personas.list_public(with_persona=True)
+        cards = load_all()
+        for item in data["presets"]:
+            card = cards.get(item["id"])
+            item["has_card"] = card is not None
+            if card is not None:
+                item["card_summary"] = {
+                    "tagline": card.tagline,
+                    "facts": len(card.fields),
+                    "sections": len([v for v in card.narrative.values() if str(v).strip()]),
+                    "voice_samples": len(card.voice_samples),
+                    "rendered_chars": len(card.render()),
+                }
+        return data
+
+    @app.get("/api/personas/{preset_id}/card", dependencies=[Depends(require_admin)])
+    def persona_card(preset_id: str):
+        """取某个角色的完整设定资料（控制台「查看设定」用）。
+
+        资料是结构化的：fields 是确定事实，narrative 是成段描述，
+        voice_samples 是语气样本，unknown_policy 是资料没覆盖时的处理方式。
+        """
+        from core import personas
+        from core.character import load_all
+
+        if personas.get(preset_id) is None:
+            raise HTTPException(404, f"没有这个预设角色：{preset_id}")
+        card = load_all().get(preset_id)
+        if card is None:
+            raise HTTPException(404, f"角色「{preset_id}」还没有设定资料卡")
+        return card.as_dict()
+
+    @app.get("/api/personas/{preset_id}", dependencies=[Depends(require_admin)])
+    def persona_detail(preset_id: str):
+        from core import personas
+
+        p = personas.get(preset_id)
+        if p is None:
+            raise HTTPException(404, f"没有这个预设角色：{preset_id}")
+        return p.as_dict(with_persona=True)
+
+    @app.post("/api/personas/{preset_id}/apply", dependencies=[Depends(require_admin)])
+    def persona_apply(preset_id: str):
+        """一键应用预设：写回 context.persona 与推荐温度。
+
+        走 update_config 而不是直接写库：这样配置版本号会递增，
+        缓存与多 worker 都能立刻看到新值（手写 UPDATE 会漏掉这一步）。
+
+        角色卡优先：如果这个角色带结构化设定资料（core/data/characters/<id>.json），
+        就用资料渲染出的提示词，而不是 personas.py 里那段简短的工作流说明。
+        资料版包含来历、癖好、关系、语料、未知处理策略——这正是"角色不像活人"
+        的根因所在：短提示词只能描述工作方式，描述不了"这个人是谁"。
+        没有资料卡时自动回退到原 persona，不影响既有角色。
+        """
+        from core import personas
+        from core.character import render_for
+
+        p = personas.get(preset_id)
+        if p is None:
+            raise HTTPException(404, f"没有这个预设角色：{preset_id}")
+        card_text = render_for(p.id)
+        persona_text = card_text or p.persona
+        config.update_config({"context": {"persona": persona_text},
+                              "llm": {"temperature": p.temperature}})
+        store.append_audit("admin", "persona.applied", {
+            "preset": p.id,
+            "source": "character_card" if card_text else "preset",
+        })
+        return {"ok": True, "preset": p.as_dict(with_persona=False),
+                "has_character_card": bool(card_text)}
+
+    # ---- 角色卡（SillyTavern chara_card 对标）：卡片 CRUD + ST V2 导入 + 按会话绑定 ----
+
+    @app.get("/api/cards", dependencies=[Depends(require_admin)])
+    def list_cards():
+        return {"cards": store.cards_list(), "bindings": store.card_bindings_list()}
+
+    @app.post("/api/cards", dependencies=[Depends(require_admin)])
+    def save_card(body: dict):
+        card = body.get("card") or {}
+        # SillyTavern V2 卡自动识别（spec: chara_card_v2）→ 转换为BigRobot卡
+        if card.get("spec") == "chara_card_v2" or (card.get("data") or {}).get("name"):
+            d = card.get("data") or card
+            persona = "\n\n".join(
+                x for x in [str(d.get("description", "")).strip(),
+                            (f"【性格】{d['personality']}" if d.get("personality") else ""),
+                            (f"【场景】{d['scenario']}" if d.get("scenario") else ""),
+                            (f"【对话示例】\n{d['mes_example']}" if d.get("mes_example") else "")]
+                if x
+            ) or f"你是{d.get('name', '角色')}。"
+            card = {"name": str(d.get("name", "未命名卡")).strip(),
+                    "persona": persona,
+                    "greeting": str(d.get("first_mes", "")).strip() or None,
+                    "tags": ["sillytavern"]}
+        name = str(card.get("name") or "").strip()
+        persona = str(card.get("persona") or "").strip()
+        if not name or not persona:
+            raise HTTPException(400, "name 与 persona 必填")
+        if len(persona) > 8000:
+            raise HTTPException(400, "persona 过长（上限 8000 字）")
+        # 编辑已有卡时必须带上 id：只按 name upsert 会导致「改名 = 新建一张卡」，
+        # 旧卡与其群绑定留在原 id 上，用户看到的是两张卡（已复现）。
+        cid = card.get("id")
+        if cid is not None:
+            try:
+                cid = int(cid)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "id 必须是整数")
+            if not store.card_get(cid):
+                raise HTTPException(404, "角色卡不存在")
+        saved = store.card_save(name, persona,
+                                greeting=card.get("greeting"),
+                                temperature=card.get("temperature"),
+                                tags=card.get("tags") or [],
+                                cid=cid)
+        return {"card": saved}
+
+    @app.delete("/api/cards/{cid}", dependencies=[Depends(require_admin)])
+    def delete_card(cid: int):
+        if not store.card_delete(cid):
+            raise HTTPException(404, "角色卡不存在")
+        return {"ok": True}
+
+    @app.post("/api/cards/bind", dependencies=[Depends(require_admin)])
+    def bind_card(body: dict):
+        chat_key = str(body.get("chat_key") or "").strip()
+        if not chat_key:
+            raise HTTPException(400, "chat_key 必填（如 qq_group:12345 / qq:67890 / web:xxx）")
+        cid = body.get("card_id")
+        if cid is not None:
+            if not store.card_get(int(cid)):
+                raise HTTPException(404, "角色卡不存在")
+            cid = int(cid)
+        store.card_bind(chat_key, cid)
+        return {"ok": True, "chat_key": chat_key, "card_id": cid}
+
+    @app.post("/api/sessions")
+    def new_session(body: NewSession, request: Request):
+        limiter: security.RateLimiter = app.state.limiter
+        ip_key = f"session-new:{request.client.host if request.client else 'unknown'}"
+        if not limiter.allow(ip_key, window_s=60, max_n=60):
+            raise HTTPException(429, "创建会话过于频繁，请稍后再试")
+        sid = uuid.uuid4().hex
+        secret = secrets.token_urlsafe(24)
+        visitor_id = (body.visitor_id or "").strip()
+        issued_token = ""
+        if not visitor_id:
+            # 服务端生成，客户端无从猜测，也就无从撞库读别人的记忆
+            visitor_id = "v-" + secrets.token_urlsafe(12)
+            issued_token = secrets.token_urlsafe(32)
+            store.visitor_claim_or_verify(visitor_id, issued_token)
+        else:
+            if len(visitor_id) > 128:
+                raise HTTPException(400, "visitor_id 过长")
+            # 客户端自带 visitor_id：首次声明发令牌，复用必须证明归属
+            if store.visitor_exists(visitor_id):
+                ok, reason = store.visitor_claim_or_verify(visitor_id, body.visitor_token)
+                if not ok:
+                    raise HTTPException(403, "访客身份校验失败：visitor_id 已被占用")
+            else:
+                issued_token = secrets.token_urlsafe(32)
+                store.visitor_claim_or_verify(visitor_id, issued_token)
+        store.create_session(sid, visitor_id, secret=secret)
+        store.append_audit(f"visitor:{visitor_id[:32]}", "session.created", {
+            "session_id": sid, "channel": "webchat",
+        })
+        return {
+            "session_id": sid,
+            "session_secret": secret,
+            "status": "ongoing",
+            "visitor_id": visitor_id,
+            "visitor_token": issued_token,
+        }
+
+    @app.get("/api/sessions/{sid}/messages")
+    def get_messages(sid: str, _=Depends(_require_admin_or_session)):
+        return {"messages": store.get_messages(sid)}
+
+    def _remote_base(request: Request) -> tuple[str, str, int]:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host")
+                or request.url.netloc or "127.0.0.1").split(",")[0].strip()
+        base = f"{proto}://{host}".rstrip("/")
+        port = request.url.port or int(os.environ.get("PORT", "8010"))
+        return base, host, port
+
+    @app.post("/api/remote/start")
+    async def remote_start(body: RemoteStartIn, request: Request,
+                           x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        if not _is_admin_token(x_admin_token):
+            raise HTTPException(403, "生成远程连接需要管理员身份")
+        from core import remote
+        base, host, port = _remote_base(request)
+        try:
+            res = await asyncio.to_thread(remote.start, base, host, port, body.mode)
+        except Exception as e:
+            raise HTTPException(400, f"远程隧道启动失败：{e}")
+        return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/remote/status")
+    def remote_status(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        if not _is_admin_token(x_admin_token):
+            raise HTTPException(403, "需要管理员身份")
+        from core import remote
+        return JSONResponse(remote.status(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/remote/pair")
+    async def remote_pair(body: RemotePairIn, request: Request):
+        """公开配对端点：只认一次性配对串，换 12 小时临时令牌。"""
+        ip = request.client.host if request.client else "unknown"
+        limiter: security.RateLimiter = app.state.limiter
+        if not limiter.allow(f"remote-pair:{ip}", window_s=60, max_n=10):
+            raise HTTPException(429, "配对尝试过多，稍后再试")
+        from core import remote
+        token, base = remote.pair(body.token, body.device_name or "手机", ip)
+        if not token:
+            raise HTTPException(400, base)
+        return JSONResponse({"token": token, "expires_in": remote.SESSION_TTL, "base_url": base},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/remote/stop")
+    def remote_stop(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        if not _is_admin_token(x_admin_token):
+            raise HTTPException(403, "需要管理员身份")
+        from core import remote
+        return remote.stop()
+
+    def _browser_admin(x_admin_token: str | None) -> None:
+        if not _is_admin_token(x_admin_token):
+            raise HTTPException(403, "浏览器自动化只对管理员开放，请先配置管理员令牌")
+        return None
+
+    def _browser_session(sid: str) -> None:
+        if not store.get_session(sid):
+            raise HTTPException(404, "会话不存在")
+
+    @app.get("/api/browser/sessions/{sid}")
+    async def browser_state(sid: str,
+                             x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        _browser_admin(x_admin_token)
+        _browser_session(sid)
+        from core import browser
+        return await browser.browser_status(sid=sid)
+
+    @app.post("/api/browser/sessions/{sid}/open")
+    async def browser_open_api(sid: str, body: BrowserOpenIn,
+                               x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        _browser_admin(x_admin_token)
+        _browser_session(sid)
+        from core import browser
+        from core.tool_context import ToolContext
+        res = await browser.browser_open(
+            url=body.url, wait_until=body.wait_until, timeout=body.timeout,
+            ctx=ToolContext(session_id=sid),
+        )
+        if not res.get("found", True):
+            raise HTTPException(400, res.get("note") or "打开失败")
+        return res
+
+    @app.post("/api/browser/sessions/{sid}/screenshot")
+    async def browser_shot_api(sid: str,
+                               x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        _browser_admin(x_admin_token)
+        _browser_session(sid)
+        from core import browser
+        from core.tool_context import ToolContext
+        res = await browser.browser_screenshot(ctx=ToolContext(session_id=sid))
+        if not res.get("found", True):
+            raise HTTPException(400, res.get("note") or "截图失败")
+        return res
+
+    @app.post("/api/browser/sessions/{sid}/close")
+    async def browser_close_api(sid: str,
+                                x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        _browser_admin(x_admin_token)
+        _browser_session(sid)
+        from core import browser
+        from core.tool_context import ToolContext
+        return await browser.browser_close(ctx=ToolContext(session_id=sid))
+
+    @app.delete("/api/sessions/{sid}/messages/{message_id}")
+    def delete_message(sid: str, message_id: int, _=Depends(_require_session_secret)):
+        """访客删除自己会话里的一条消息（软删除）。
+
+        物理删除会破坏审计与投诉取证；软删除后消息不再返回、
+        也不会进入模型上下文（get_messages 仍会带 deleted 标记供前端灰显）。
+        """
+        if not store.delete_message(sid, message_id):
+            raise HTTPException(404, "消息不存在或已删除")
+        return {"ok": True, "message_id": message_id}
+
+    @app.post("/api/sessions/{sid}/messages")
+    async def post_message(sid: str, body: MessageIn, request: Request,
+                           x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+                           _=Depends(_require_session_secret)):
+        content = (body.content or "").strip()
+        if not content and not body.image and not body.file_data:
+            raise HTTPException(400, "消息内容不能为空")
+        _check_payload(content, body.image, body.file_data, body.file_name)
+        sess = store.get_session(sid)
+        if sess and sess["status"] == "closed":
+            raise HTTPException(409, "会话已关闭，请开始新会话")
+        visitor_id = (sess or {}).get("visitor_id", "anonymous")
+        is_admin = _is_admin_token(x_admin_token)
+        limiter: security.RateLimiter = app.state.limiter
+        # 限流 key 用客户端 IP（不再用可伪造的 visitor_id），防一人刷爆全匿名桶
+        ip_key = f"ip:{request.client.host if request.client else 'unknown'}"
+        if not limiter.allow(ip_key):
+            raise HTTPException(429, "请求过于频繁，请稍后再试")
+        if _is_human_handled(sid):
+            await _route_to_operator(sid, content, body.image, visitor_id)
+            return {"role": "system", "text": "", "citations": [], "confidence": 0.0,
+                    "escalate": False, "escalate_reason": "", "ticket_id": None,
+                    "mode": "human", "tool_used": None, "tool_result": None,
+                    "memory_note": None, "ctx_used": None, "thought": "",
+                    "message_id": None, "visitor_message_id": None}
+        if body.regenerate:
+            reply, msg_id, ticket_id = await _regenerate_inbound(
+                sid, content, body.image, visitor_id, history_limit=60,
+                web_search=body.web_search, file_name=body.file_name, file_data=body.file_data,
+                is_admin=is_admin)
+            return {"role": "agent", "text": reply.text, "citations": reply.citations,
+                    "confidence": reply.confidence, "escalate": reply.escalate,
+                    "escalate_reason": reply.escalate_reason, "ticket_id": ticket_id,
+                    "mode": reply.mode, "tool_used": reply.tool_used,
+                    "tool_result": reply.tool_result, "memory_note": reply.memory_note,
+                    "ctx_used": reply.ctx_used, "thought": reply.thought,
+                    "message_id": msg_id, "visitor_message_id": None}
+        reply, msg_id, ticket_id, visitor_msg_id = await _handle_inbound(
+            sid, content, body.image, visitor_id, web_search=body.web_search,
+            file_name=body.file_name, file_data=body.file_data, is_admin=is_admin)
+        return {
+            "role": "agent",
+            "text": reply.text,
+            "citations": reply.citations,
+            "confidence": reply.confidence,
+            "escalate": reply.escalate,
+            "escalate_reason": reply.escalate_reason,
+            "ticket_id": ticket_id,
+            "mode": reply.mode,
+            "tool_used": reply.tool_used,
+            "tool_result": reply.tool_result,
+            "memory_note": reply.memory_note,
+            "ctx_used": reply.ctx_used,
+            "thought": reply.thought,
+            "message_id": msg_id,
+            "visitor_message_id": visitor_msg_id,
+        }
+
+    def _sse(event: str, data: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    @app.post("/api/sessions/{sid}/chat/stream")
+    async def chat_stream(sid: str, body: MessageIn, request: Request,
+                          x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+                          _=Depends(_require_session_secret)):
+        """访客流式问答（SSE 范式：delta 增量打字机 → done 权威终态，终态 text 为准）。"""
+        content = (body.content or "").strip()
+        if not content and not body.image and not body.file_data:
+            raise HTTPException(400, "消息内容不能为空")
+        _check_payload(content, body.image, body.file_data, body.file_name)
+        sess = store.get_session(sid)
+        visitor_id = (sess or {}).get("visitor_id", "anonymous")
+        is_admin = _is_admin_token(x_admin_token)
+        limiter: security.RateLimiter = app.state.limiter
+        ip_key = f"ip:{request.client.host if request.client else 'unknown'}"
+        if not limiter.allow(ip_key):
+            raise HTTPException(429, "请求过于频繁，请稍后再试")
+        if not sess:
+            raise HTTPException(404, "会话不存在")
+        if sess["status"] == "closed":
+            raise HTTPException(409, "会话已关闭，请开始新会话")
+        if _is_human_handled(sid):
+            # 与 ingest/非流式一致：只有「真有人在控制台接管」才停机器人，
+            # 其他升级原因（未命中/差评/图片）机器人继续服务
+            await _route_to_operator(sid, content, body.image, visitor_id)
+
+            async def human_gen():
+                yield _sse("meta", {"session_id": sid})
+                yield _sse("done", {
+                    "role": "system", "text": "", "citations": [], "confidence": 0.0,
+                    "escalate": True, "escalate_reason": "visitor_requested",
+                    "ticket_id": None, "mode": "human", "tool_used": None,
+                    "tool_result": None, "memory_note": None, "ctx_used": None,
+                    "thought": "", "message_id": None, "visitor_message_id": None,
+                })
+
+            return StreamingResponse(human_gen(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+        async def gen():
+            yield _sse("meta", {"session_id": sid})
+            history = store.get_messages(sid, limit=60, include_deleted=False)
+            visitor_msg_id = None
+            if body.regenerate:
+                # 重新生成：复用上一条访客消息，不重复落库、不发 ack；
+                # 问题以会话记录为准，忽略请求体 content（防伪造提问）
+                if history and history[-1].get("role") == "agent":
+                    history = history[:-1]
+                regen_text = _last_visitor_text(history) or content
+            else:
+                regen_text = content
+                visitor_msg_id = store.add_message(
+                    sid, "visitor", content or (f"（附件：{body.file_name}）" if body.file_name else "（附图）"))
+                yield _sse("ack", {"visitor_message_id": visitor_msg_id})
+            _preflight(sid, regen_text, visitor_id)
+            ev.info(f"ingest(visitor stream) visitor={visitor_id} text={regen_text[:60]}")
+            reply, msg_id, ticket_id = None, None, None
+            try:
+                async for kind, payload in pipeline.run_stream(
+                    pipeline.ChannelMessage(text=regen_text, image_b64=body.image or "",
+                                            file_name=body.file_name, file_data=body.file_data or "",
+                                            web_search=body.web_search, is_admin=is_admin),
+                    history,
+                    visitor_id,
+                ):
+                    if kind == "delta":
+                        yield _sse("delta", {"text": payload})
+                    else:
+                        reply = payload
+            except Exception as e:  # 流式过程中断：不能把 None 传到下面去
+                reply = _safe_reply(e)
+            if reply is None:
+                # run_stream 正常结束却没产出 final（契约破坏或空实现）：退回安全话术，不让请求 500
+                reply = _safe_reply(RuntimeError("pipeline stream produced no final reply"))
+            msg_id = store.add_message(sid, "agent", reply.text, reply.citations,
+                                       tool_used=reply.tool_used, thought=reply.thought,
+                                       media=_media_for_store(reply.tool_result))
+            if reply.escalate:
+                store.mark_escalated(sid, reply.escalate_reason)
+                ticket_id = store.create_ticket(sid)
+                ev.info(f"escalate session={sid} reason={reply.escalate_reason} ticket={ticket_id}")
+                await hub.broadcast_to_operators(
+                    {"type": "new_pending", "session_id": sid, "ticket_id": ticket_id, "reason": reply.escalate_reason}
+                )
+            _remember(visitor_id, regen_text, reply)
+            yield _sse("done", {
+                "role": "agent",
+                "text": reply.text,
+                "citations": reply.citations,
+                "confidence": reply.confidence,
+                "escalate": reply.escalate,
+                "escalate_reason": reply.escalate_reason,
+                "ticket_id": ticket_id,
+                "mode": reply.mode,
+                "tool_used": reply.tool_used,
+                "tool_result": reply.tool_result,
+                "memory_note": reply.memory_note,
+                "ctx_used": reply.ctx_used,
+                "thought": reply.thought,
+                "message_id": msg_id,
+                "visitor_message_id": visitor_msg_id,
+            })
+
+        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    class SessionOpIn(BaseModel):
+        op: str
+        visitor_id: str = ""
+        content: str = ""
+        image: str | None = None
+        rating: str = ""
+        message_id: int | None = None
+        comment: str = ""
+
+    @app.post("/api/sessions/{sid}/op")
+    async def session_op(sid: str, body: SessionOpIn, request: Request):
+        """会话的全部写操作：转人工 / 接管 / 回复 / 关闭 / 评分。
+
+        这五件事都是「对同一次会话做一次状态变更」，分成五个 URL 后权限模型反而更乱
+        （两个走 session secret、三个走 admin token）。先按 op 判权限，
+        旧路径暂时保留，等调用方全部迁完再删。
+        """
+        op = (body.op or "").strip()
+        if op not in ("escalate", "feedback", "take", "reply", "close"):
+            raise HTTPException(400, f"未知 op：{op}")
+        if op in ("escalate", "feedback"):
+            _require_session_secret(sid, request.headers.get("X-Session-Secret"))
+        else:
+            require_admin(request.headers.get("X-Admin-Token"))
+
+        sess = store.get_session(sid)
+        if not sess:
+            raise HTTPException(404, "会话不存在")
+
+        if op == "escalate":
+            if sess["status"] == "closed":
+                raise HTTPException(409, "会话已关闭")
+            store.mark_escalated(sid, "visitor_requested")
+            ticket_id = store.create_ticket(sid)
+            store.add_message(sid, "agent", "这儿就我一个人盯着，没别人可转。有问题直接说。")
+            await hub.broadcast_to_operators(
+                {"type": "new_pending", "session_id": sid, "ticket_id": ticket_id,
+                 "reason": "visitor_requested"})
+            return {"ticket_id": ticket_id, "status": "pending_agent"}
+
+        if op == "take":
+            if sess["status"] == "closed":
+                raise HTTPException(409, "会话已关闭，不能接管")
+            store.set_status(sid, "agent_handled", assignee=body.visitor_id)
+            await hub.publish(sid, {"type": "agent_handled", "operator": body.visitor_id, "session_id": sid})
+            await hub.broadcast_to_operators(
+                {"type": "session_updated", "session_id": sid, "status": "agent_handled"})
+            return {"session_id": sid, "status": "agent_handled", "assignee": body.visitor_id}
+
+        if op == "reply":
+            content = (body.content or "").strip()
+            if not content:
+                raise HTTPException(400, "消息内容不能为空")
+            if sess["status"] == "closed":
+                raise HTTPException(409, "会话已关闭，不能再回复")
+            store.add_message(sid, "operator", content)
+            await hub.publish(sid, {"type": "operator_message", "role": "operator",
+                                    "content": content, "session_id": sid})
+            await hub.broadcast_to_operators(
+                {"type": "operator_replied", "session_id": sid, "content": content})
+            return {"role": "operator", "content": content}
+
+        if op == "close":
+            store.close_session(sid)
+            store.append_audit("operator", "session.closed", {"session_id": sid})
+            await hub.publish(sid, {"type": "session_closed", "session_id": sid})
+            await hub.broadcast_to_operators(
+                {"type": "session_updated", "session_id": sid, "status": "closed"})
+            return {"session_id": sid, "status": "closed"}
+
+        if body.rating not in ("helpful", "not_helpful"):
+            raise HTTPException(400, "反馈值必须是 helpful 或 not_helpful")
+        if body.message_id:
+            msgs = store.get_messages(sid)
+            target = next((m for m in msgs if m["id"] == body.message_id), None)
+            if target is None:
+                raise HTTPException(400, "message_id 不属于该会话")
+            if target["role"] != "agent":
+                raise HTTPException(400, "只能对 Agent 回复评分")
+            store.upsert_feedback(sid, body.message_id, body.rating, body.comment)
+        else:
+            store.add_feedback(sid, 0, body.rating, body.comment)
+        if body.rating == "not_helpful" and sess["status"] == "ongoing":
+            store.mark_escalated(sid, "feedback_not_helpful")
+            ticket_id = store.create_ticket(sid)
+            store.add_message(sid, "agent", "没帮上忙，抱歉。换个问法再试试？", tool_used="feedback")
+            return {"rating": body.rating, "escalated": True, "ticket_id": ticket_id}
+        return {"rating": body.rating, "escalated": False}
+
+    @app.get("/api/operator/queues", dependencies=[Depends(require_admin)])
+    def operator_queues():
+        return store.pending_queues()
+
+    @app.get("/api/memory/{visitor_id}", dependencies=[Depends(require_admin)])
+    def get_memory(visitor_id: str):
+        return {
+            "visitor_id": visitor_id,
+            "memory": store.get_memory(visitor_id),
+            "visits": store.session_count(visitor_id),
+        }
+
+    @app.get("/api/feedback/summary", dependencies=[Depends(require_admin)])
+    def feedback_summary():
+        return store.feedback_summary()
+
+    @app.get("/api/agent/health", dependencies=[Depends(require_admin)])
+    def agent_health():
+        cfg = config.get_config()
+        llm_cfg = cfg.get("llm", {})
+        engine_mode = cfg.get("engine", {}).get("mode", "auto")
+        effective = "llm_react" if (engine_mode in ("llm", "auto") and llm_cfg.get("has_key")) else "rule_react"
+        active = tools_mod.active_tools(cfg)
+        # 脱敏：不返回 base_url 等内部拓扑；model 名是界面展示必需（总览页要显示引擎型号），且 /api/config 本就返回
+        return {
+            "mode": effective,
+            "engine_mode": engine_mode,
+            "version": version_mod.VERSION,
+            "llm_ready": bool(llm_cfg.get("has_key")),
+            "model": llm_cfg.get("model", "") if llm_cfg.get("has_key") else "",
+            "kb_entries": len(retrieval.load_kb()),
+            "tool_count": len(active),
+            # 两个口径分开报：TOOL_META 是代码声明数，active 是按配置/DB 生效数。
+            # 以前只报一个数，于是文档写 42、运行报 55，没人知道哪个对。
+            "tool_declared": len(tools_mod.TOOL_META),
+            "injection_rules": len(store.list_injection_rules(enabled_only=True)),
+            "kb_top_k": cfg.get("retrieval", {}).get("kb_top_k"),
+            "history_turns": cfg.get("context", {}).get("history_turns"),
+            "memory_enable": cfg.get("memory", {}).get("enable"),
+            "escalate_threshold": cfg.get("escalation", {}).get("confidence_threshold"),
+            "react_steps": cfg.get("escalation", {}).get("react_steps"),
+            # 检索实际模式（hybrid / fts5 / bigram）：静默降级会让界面上"向量检索已开"
+            # 与真实行为不符，这里给控制台一个可核对的字段。
+            "retrieval": retrieval.mode(),
+            # 语音转写能力：配了模型/外部命令才算可用，否则网关会明确告诉用户听不了
+            "asr": asr_status(),
+            "log_file": events_log.file_path(),
+        }
+
+    def asr_status() -> dict:
+        try:
+            from core import asr
+
+            return asr.status()
+        except Exception:
+            return {"available": False, "model": "", "external_cmd": False, "last_error": "模块不可用"}
+
+    # ---- 本机令牌引导（免手输管理员令牌）----
+    # 只对回环地址开放：本机浏览器打开控制台时自动取令牌，等同"这台电脑的信任"。
+    # 公网/内网来源一律 403，绝不泄露令牌。可用 BIGROBOT_LOCAL_TOKEN_BOOTSTRAP=0 关闭。
+    @app.get("/api/bootstrap/local-token")
+    def bootstrap_local_token(request: Request):
+        if os.environ.get("BIGROBOT_LOCAL_TOKEN_BOOTSTRAP", "1").lower() in ("0", "false", "no", "off"):
+            raise HTTPException(403, "本机令牌引导已关闭")
+        host = (request.client.host if request.client else "") or ""
+        # 可信回环来源：真实回环地址、localhost、TestClient 的 testclient。
+        # 反代场景下 client.host 会变成反代地址，此时必须由反代显式声明本机身份
+        # （BIGROBOT_TRUSTED_PROXY=1 且带 X-Forwarded-For 回环），否则一律拒绝。
+        trusted = {"127.0.0.1", "::1", "localhost", "testclient"}
+        if host not in trusted:
+            # 取最右一跳：反代通常把真实来源追加在末尾，客户端自带的
+            # `X-Forwarded-For: 127.0.0.1` 在最左，取第一跳等于让攻击者自证本机。
+            chain = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+            fwd = chain[-1] if chain else ""
+            if not (os.environ.get("BIGROBOT_TRUSTED_PROXY", "").lower() in ("1", "true", "yes", "on")
+                    and fwd in {"127.0.0.1", "::1"}):
+                raise HTTPException(403, "仅限本机访问")
+        token = security.admin_token()
+        if not token:
+            return {"available": False, "token": "", "reason": "ADMIN_TOKEN 未配置"}
+        return {"available": True, "token": token,
+                "hint": "令牌只在本机回环地址下发；公网部署请用 BIGROBOT_LOCAL_TOKEN_BOOTSTRAP=0 关闭"}
+
+    @app.get("/api/config", dependencies=[Depends(require_admin)])
+    def get_config():
+        import copy as _copy
+
+        cfg = config.get_config()
+        key = cfg["llm"].get("api_key") or ""
+        view = _copy.deepcopy(cfg)
+        view["llm"]["api_key"] = ("••••" + key[-4:]) if key else ""
+        for p in view["llm"].get("providers") or []:
+            pk = (p.get("api_key") or "") if isinstance(p, dict) else ""
+            p["api_key"] = ("••••" + pk[-4:]) if pk else ""
+            p["has_key"] = bool(pk)
+        return {"config": view}
+
+    @app.put("/api/config", dependencies=[Depends(require_admin)])
+    def update_config(body: ConfigIn):
+        import copy as _copy
+
+        allowed = set(config.DEFAULTS.keys())
+        patch = {k: v for k, v in (body.config or {}).items() if k in allowed}
+        try:
+            cfg = config.update_config(patch)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        # Key/端点可能刚被换掉：清掉旧失败留下的冷却，否则管理员看到
+        # llm-test 通过，真实对话还在 120 秒熔断里。
+        try:
+            llm.reset_cooldown()
+        except Exception:
+            pass
+        # 配置变更必须留痕：谁在什么时候改了哪些组（不记录任何密钥值）
+        store.append_audit("admin", "config.updated", {
+            "groups": sorted(patch.keys()),
+            "keys": sorted({f"{g}.{k}" for g, v in patch.items() if isinstance(v, dict) for k in v}),
+        })
+        key = cfg["llm"].get("api_key") or ""
+        view = _copy.deepcopy(cfg)
+        view["llm"]["api_key"] = ("••••" + key[-4:]) if key else ""
+        for p in view["llm"].get("providers") or []:
+            pk = (p.get("api_key") or "") if isinstance(p, dict) else ""
+            p["api_key"] = ("••••" + pk[-4:]) if pk else ""
+            p["has_key"] = bool(pk)
+        return {"config": view}
+
+    def _validate_tool_args(args_json: dict) -> None:
+        if not isinstance(args_json, dict):
+            raise HTTPException(400, "args_json 必须是参数名→类型的对象")
+        for k in args_json:
+            if not isinstance(k, str) or not k.isidentifier():
+                raise HTTPException(400, f"参数名 '{k}' 非法")
+
+    # ---- 用户 / 群档案 & 黑话库 ----
+    @app.get("/api/profiles", dependencies=[Depends(require_admin)])
+    def profiles_list(kind: str = "", limit: int = 100):
+        from core import profiles as profiles_mod
+
+        return {"profiles": profiles_mod.list_profiles(kind, limit)}
+
+    @app.put("/api/profiles/{key}", dependencies=[Depends(require_admin)])
+    def profile_save(key: str, body: dict):
+        from core import profiles as profiles_mod
+
+        kind = str(body.get("kind") or ("group" if "group" in key else "user"))
+        try:
+            rec = profiles_mod.upsert_profile(
+                key, kind,
+                display_name=str(body.get("display_name") or ""),
+                alias=str(body.get("alias") or ""),
+                tags=[str(t) for t in (body.get("tags") or [])][:20],
+                note=str(body.get("note") or ""),
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"profile": rec}
+
+    @app.get("/api/lexicon", dependencies=[Depends(require_admin)])
+    def lexicon_list(scope: str = "", limit: int = 100):
+        from core import profiles as profiles_mod
+
+        return {"entries": profiles_mod.list_lexicon(scope, limit)}
+
+    @app.post("/api/lexicon", dependencies=[Depends(require_admin)])
+    def lexicon_add(body: dict):
+        from core import profiles as profiles_mod
+
+        rec = profiles_mod.add_lexicon(
+            str(body.get("scope") or "global"),
+            str(body.get("term") or ""),
+            str(body.get("meaning") or ""),
+            str(body.get("example") or ""),
+        )
+        if not rec:
+            raise HTTPException(400, "term 不能为空且不超过 40 字")
+        return {"entry": rec}
+
+    @app.get("/api/skills", dependencies=[Depends(require_admin)])
+    def list_skills():
+        from core import skills as skills_mod
+
+        cfg = config.get_config()
+        items = skills_mod.normalize_items((cfg.get("skills") or {}).get("items"))
+        return {"items": items, "builtin": skills_mod.BUILTIN_SKILLS,
+                "active": skills_mod.names(cfg)}
+
+    @app.put("/api/skills", dependencies=[Depends(require_admin)])
+    def save_skills(body: dict):
+        from core import skills as skills_mod
+
+        items = skills_mod.normalize_items(body.get("items"))
+        config.update_config({"skills": {"items": items}})
+        store.append_audit("admin", "config.updated", {
+            "groups": ["skills"], "count": len(items),
+            "active": [s["name"] for s in items if s["enabled"]],
+        })
+        return {"items": items}
+
+    @app.get("/api/hooks", dependencies=[Depends(require_admin)])
+    def list_hooks():
+        from core import hooks as hooks_mod
+
+        cfg = config.get_config()
+        return {"items": hooks_mod.normalize_items((cfg.get("hooks") or {}).get("items")),
+                "events": list(hooks_mod.EVENTS),
+                "actions": {k: list(v) for k, v in hooks_mod.ACTIONS.items()}}
+
+    @app.put("/api/hooks", dependencies=[Depends(require_admin)])
+    def save_hooks(body: dict):
+        from core import hooks as hooks_mod
+
+        items = hooks_mod.normalize_items(body.get("items"))
+        config.update_config({"hooks": {"items": items}})
+        store.append_audit("admin", "config.updated", {
+            "groups": ["hooks"], "count": len(items),
+            "enabled": [h["name"] for h in items if h["enabled"]],
+        })
+        return {"items": items}
+
+    @app.get("/api/permissions", dependencies=[Depends(require_admin)])
+    def get_permissions():
+        from core import permissions as perm
+
+        return perm.describe(config.get_config())
+
+    @app.put("/api/permissions", dependencies=[Depends(require_admin)])
+    def save_permissions(body: dict):
+        from core import permissions as perm
+
+        try:
+            patch = perm.validate_patch(config.get_config(), body or {})
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if patch:
+            config.update_config({"permissions": patch})
+            store.append_audit("admin", "permission.updated", {
+                "keys": sorted(patch.keys()), "open_mode": patch.get("open_mode"),
+            })
+        return perm.describe(config.get_config())
+
+    @app.get("/api/tools", dependencies=[Depends(require_admin)])
+    def list_tools():
+        return {"tools": store.list_tools()}
+
+    @app.post("/api/tools", dependencies=[Depends(require_admin)])
+    def create_tool(body: ToolIn):
+        _validate_tool_args(body.args_json)
+        builtin = body.id in ("query_order", "initiate_refund", "lookup_policy")
+        try:
+            t = store.upsert_tool(body.id, body.name, body.desc, body.args_json, body.enabled, builtin)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"tool": t}
+
+    class ToolPatchIn(BaseModel):
+        """局部更新：只给 enabled 就是开关，给别的字段就是改元数据。
+
+        旧版 `/enabled` 独立成一条路由，如果用它做整包 PUT，空字段会把工具
+        元数据覆盖成空（已复现）。现在补丁式更新，缺省字段一律沿用旧值。
+        """
+        name: str | None = None
+        desc: str | None = None
+        args_json: dict | None = None
+        enabled: bool | None = None
+
+    @app.put("/api/tools/{tool_id}", dependencies=[Depends(require_admin)])
+    def update_tool(tool_id: str, body: ToolPatchIn):
+        existing = store.get_tool(tool_id)
+        if not existing:
+            raise HTTPException(404, "工具不存在")
+        if (body.name is None and body.desc is None
+                and body.args_json is None and body.enabled is not None):
+            t = store.set_tool_enabled(tool_id, body.enabled)
+            return {"tool": t}
+        args_json = existing["args_json"] if body.args_json is None else body.args_json
+        _validate_tool_args(args_json)
+        try:
+            t = store.upsert_tool(
+                tool_id,
+                body.name if body.name is not None else (existing["name"] or tool_id),
+                existing["desc"] if body.desc is None else body.desc,
+                args_json,
+                existing["enabled"] if body.enabled is None else body.enabled,
+                existing["builtin"],
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"tool": t}
+
+    @app.delete("/api/tools/{tool_id}", dependencies=[Depends(require_admin)])
+    def delete_tool(tool_id: str):
+        if not store.delete_tool(tool_id):
+            raise HTTPException(404, "工具不存在")
+        return {"ok": True}
+
+    @app.get("/api/injection-rules", dependencies=[Depends(require_admin)])
+    def list_rules():
+        return {"rules": store.list_injection_rules()}
+
+    def _check_rule(body: RuleIn):
+        import re as _re
+
+        if len(body.expr) > 300:
+            raise HTTPException(400, "正则表达式过长（≤300 字符，防回溯型正则拖慢消息管线）")
+        try:
+            _re.compile(body.expr, _re.IGNORECASE)
+        except _re.error as e:
+            raise HTTPException(400, f"正则表达式非法：{e}")
+        if body.action not in ("block", "log_only"):
+            raise HTTPException(400, "动作类型必须是 block 或 log_only")
+
+    @app.post("/api/injection-rules", dependencies=[Depends(require_admin)])
+    def create_rule(body: RuleIn):
+        _check_rule(body)
+        return {"rule": store.add_injection_rule(body.expr, body.action, body.enabled)}
+
+    @app.put("/api/injection-rules/{rule_id}", dependencies=[Depends(require_admin)])
+    def update_rule(rule_id: int, body: RuleIn):
+        _check_rule(body)
+        r = store.update_injection_rule(rule_id, body.expr, body.action, body.enabled)
+        if not r:
+            raise HTTPException(404, "规则不存在")
+        return {"rule": r}
+
+    @app.delete("/api/injection-rules/{rule_id}", dependencies=[Depends(require_admin)])
+    def delete_rule(rule_id: int):
+        if not store.delete_injection_rule(rule_id):
+            raise HTTPException(404, "规则不存在")
+        return {"ok": True}
+
+    # ---- 已抽出的 API 路由只在这里挂载，保持旧 URL 不变 ----
+    from core.api import kb as kb_api
+    from core.api import extensions as extensions_api
+    from core.api import future_tasks as future_tasks_api
+    from core.api import persona_caps as persona_caps_api
+    from core.api import qq_deploy as qq_deploy_api
+    from core.api import qq_login as qq_login_api
+    from core.api import reminders as reminders_api
+    from core.api import channel_events as channel_events_api
+    from core.api import history as history_api
+    from core.api import observe as observe_api
+    from core.api import qq_members as qq_members_api
+    from core.api import setup as setup_api
+
+    app.include_router(kb_api.router)
+    app.include_router(extensions_api.router)
+    app.include_router(future_tasks_api.router)
+    app.include_router(persona_caps_api.router)
+    app.include_router(qq_deploy_api.router)
+    app.include_router(qq_login_api.router)
+    app.include_router(reminders_api.router)
+    # 首次启动向导：只对回环开放，老实例自动豁免（见 core/api/setup.py）
+    app.include_router(setup_api.router)
+    app.include_router(observe_api.router)
+    app.include_router(qq_members_api.router)
+    app.include_router(history_api.router)
+    app.include_router(channel_events_api.router)
+
+    @app.post("/v1/event", dependencies=[Depends(require_channel)])
+    def ingest_event(body: EventIn):
+        """接收网关 notice/request 事件。
+
+        通知事件不是聊天消息：不能塞进管线让模型当用户说话，否则一次入群
+        就会触发一次莫名其妙的回答。这里只落库，并让撤回事件做消息软删除。
+        """
+        from core import channel_events as events_mod
+
+        kind = (body.kind or "").strip().lower()
+        event_type = (body.event_type or "").strip()
+        if kind not in ("notice", "request") or not event_type:
+            raise HTTPException(400, "kind 必须是 notice/request，event_type 不能为空")
+        rec = {
+            "kind": kind,
+            "event_type": event_type,
+            "channel_type": body.channel_type,
+            "channel_user_id": body.channel_user_id or None,
+            "group_id": body.group_id,
+            "message_id": body.message_id or None,
+            "operator_id": body.operator_id or None,
+            "self_id": body.self_id or None,
+            "payload": body.payload or {},
+        }
+        action = events_mod.handle(rec)
+        saved = store.add_channel_event(
+            kind=kind, event_type=event_type, channel_type=body.channel_type,
+            channel_user_id=body.channel_user_id or None, group_id=body.group_id,
+            message_id=body.message_id or None, operator_id=body.operator_id or None,
+            self_id=body.self_id or None, payload=body.payload or {},
+            result=f"{action['action']}: {action['detail']}",
+        )
+        return {"ok": True, "event_id": saved.get("id"), **action}
+
+    @app.post("/v1/gateway/heartbeat", dependencies=[Depends(require_channel)])
+    def gateway_heartbeat(body: HeartbeatIn):
+        app.state.gateway_channels[body.gateway] = {
+            "status": body.status,
+            "last_seen": time.time(),
+            "detail": body.detail or {},
+        }
+        return {"ok": True}
+
+    @app.get("/api/search/messages", dependencies=[Depends(require_admin)])
+    def search_messages(q: str = "", limit: int = 50, visitor_id: str = ""):
+        return {"query": q, "results": store.search_messages(q, limit=limit, visitor_id=visitor_id)}
+
+    @app.get("/api/sessions/{sid}/export", dependencies=[Depends(_require_admin_or_session)])
+    def export_session(sid: str, fmt: str = "md"):
+        data = store.export_session(sid)
+        if not data:
+            raise HTTPException(404, "会话不存在")
+        sess, msgs = data["session"], data["messages"]
+        if fmt == "json":
+            return {"session": sess, "messages": msgs}
+        lines = [f"# 会话 {sess['id'][:8]}", "",
+                 f"- 访客：{sess.get('visitor_id') or '匿名'}",
+                 f"- 开始：{sess.get('started_at') or ''}",
+                 f"- 状态：{sess.get('status') or ''}", ""]
+        for m in msgs:
+            who = {"visitor": "用户", "agent": "助手", "operator": "真人"}.get(m.get("role"), m.get("role"))
+            lines.append(f"**{who}**（{(m.get('created_at') or '')[:19].replace('T', ' ')}）")
+            lines.append("")
+            lines.append(str(m.get("content") or ""))
+            lines.append("")
+        return {"markdown": "\n".join(lines), "filename": f"session-{sess['id'][:8]}.md"}
+
+    @app.get("/api/admin/sessions", dependencies=[Depends(require_admin)])
+    def admin_sessions(status: str | None = None, limit: int = 50, offset: int = 0,
+                       q: str | None = None, account_id: str | None = None):
+        return store.admin_sessions(limit=limit, offset=offset, status=status, q=q,
+                                    account_id=account_id)
+
+    @app.get("/api/admin/channels", dependencies=[Depends(require_admin)])
+    def admin_channels():
+        channels: list[dict] = [{"channel": "webchat", "status": "builtin", "last_seen": None, "detail": {}}]
+        gateways = dict(app.state.gateway_channels)
+        for name, info in sorted(gateways.items()):
+            status = info.get("status", "offline")
+            last = info.get("last_seen")
+            if status == "online" and last and time.time() - last > 90:
+                status = "stale"
+            channels.append({
+                "channel": name,
+                "status": status,
+                "last_seen": last,
+                "detail": info.get("detail", {}),
+            })
+        if not any(c["channel"] == "onebot_v11" for c in channels):
+            channels.append({"channel": "onebot_v11", "status": "offline", "last_seen": None, "detail": {}})
+        return {"channels": channels}
+
+    # ============================================================
+    # 模型厂商：预设 / 发现 / 能力匹配 / 连接测试
+    # ============================================================
+
+    class ProviderProbeIn(BaseModel):
+        base_url: str
+        api_key: str = ""
+        protocol: str = "openai-compatible"
+        model: str = ""
+        max_output: int = 0
+        private_ok: bool = False
+
+    @app.get("/api/providers/presets", dependencies=[Depends(require_admin)])
+    def provider_presets():
+        from core import providers as prov
+
+        return {"presets": [
+            {"name": p.name, "base_url": p.base_url, "protocol": p.protocol,
+             "private_ok": p.private_ok, "note": p.note}
+            for p in prov.PRESETS
+        ], "protocols": [{"value": v, "label": prov.PROTOCOL_LABEL[v]} for v in prov.PROTOCOLS]}
+
+    def _probe_req(body: ProviderProbeIn):
+        from core import providers as prov
+
+        if body.protocol not in prov.PROTOCOLS:
+            raise HTTPException(400, f"不支持的协议：{body.protocol}")
+        # 编辑态回填的是掩码 Key：回查库内同 (base_url, model) 的真实 Key，
+        # 绝不把 "••••1234" 当 Key 发出去。
+        api_key = (body.api_key or "").strip()
+        if api_key.startswith("••"):
+            cfg = config.get_config()
+            for p in cfg["llm"].get("providers") or []:
+                if (p.get("base_url") or "").rstrip("/") == body.base_url.rstrip("/"):
+                    api_key = p.get("api_key") or ""
+                    break
+            else:
+                if cfg["llm"].get("base_url", "").rstrip("/") == body.base_url.rstrip("/"):
+                    api_key = cfg["llm"].get("api_key") or ""
+        return prov.ProviderRequest(
+            base_url=body.base_url, api_key=api_key, protocol=body.protocol,
+            model=body.model, max_output=body.max_output, private_ok=body.private_ok,
+        )
+
+    # ============================================================
+    # 本地小模型：推荐目录 / 断点下载 / 一键启用
+    # ============================================================
+
+    class LocalModelIn(BaseModel):
+        model_id: str
+        n_ctx: int | None = None
+
+    @app.get("/api/local-models", dependencies=[Depends(require_admin)])
+    def local_models_overview():
+        return local_models.overview()
+
+    @app.post("/api/local-models/download", dependencies=[Depends(require_admin)])
+    def local_models_download(body: LocalModelIn):
+        try:
+            return local_models.start_download(body.model_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
+
+    @app.get("/api/local-models/jobs/{job_id}", dependencies=[Depends(require_admin)])
+    def local_models_job(job_id: str):
+        for job in local_models.list_jobs():
+            if job["job_id"] == job_id:
+                return job
+        raise HTTPException(404, "下载任务不存在或已结束")
+
+    @app.post("/api/local-models/jobs/{job_id}/cancel", dependencies=[Depends(require_admin)])
+    def local_models_cancel(job_id: str):
+        try:
+            return local_models.cancel_job(job_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
+
+    @app.post("/api/local-models/activate", dependencies=[Depends(require_admin)])
+    def local_models_activate(body: LocalModelIn):
+        try:
+            return local_models.activate(body.model_id, n_ctx=body.n_ctx)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/local-models/stop", dependencies=[Depends(require_admin)])
+    def local_models_stop():
+        return local_models.stop_server()
+
+    @app.delete("/api/local-models/{model_id}", dependencies=[Depends(require_admin)])
+    def local_models_remove(model_id: str):
+        try:
+            return local_models.remove_model(model_id)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/providers/discover", dependencies=[Depends(require_admin)])
+    async def providers_discover(body: ProviderProbeIn):
+        from core import providers as prov
+
+        req = _probe_req(body)
+        return await prov.discover(req)
+
+    @app.post("/api/providers/test", dependencies=[Depends(require_admin)])
+    async def providers_test(body: ProviderProbeIn):
+        from core import providers as prov
+
+        req = _probe_req(body)
+        return await prov.test_connection(req)
+
+    @app.post("/api/admin/llm-test", dependencies=[Depends(require_admin)])
+    async def llm_test():
+        return await llm.probe()
+
+    @app.get("/api/admin/llm-models", dependencies=[Depends(require_admin)])
+    async def llm_models():
+        return await llm.list_models()
+
+    @app.get("/api/admin/memory", dependencies=[Depends(require_admin)])
+    def admin_memory():
+        return {"entries": store.all_memory()}
+
+    # ============================================================
+    # 动作层：动作目录 / 执行 / 审计 / 审批
+    # ============================================================
+
+    class ActionExecuteIn(BaseModel):
+        action: str
+        params: dict = {}
+        session_id: str | None = None
+        # 指定用哪个机器人账号执行；不传时按 session_id 所属账号推断
+        account_id: str = ""
+        idempotency_key: str | None = None
+        approval_id: str | None = None
+        # 由谁触发：admin / operator:xxx / qq:123 / agent@qq:123
+        # 不传时按管理员令牌推断为 admin（控制台直接调用）
+        principal: str | None = None
+
+    class ApprovalIn(BaseModel):
+        reason: str = ""
+
+    def _principal_from(body_principal: str | None, x_admin_token: str | None,
+                        x_agent_token: str | None = None) -> str:
+        """决定本次调用的主体。**绝不信任请求体自报的身份。**
+
+        规则（按优先级）：
+        1. 带合法 AGENT_TOKEN → 允许声明 agent@<origin>（网关/Agent 服务间调用）
+        2. 带合法 ADMIN_TOKEN → admin
+        3. 否则 → 匿名 qq 主体（只读之外一律拒绝）
+
+        为什么不能直接用 body.principal：那样任何匿名请求写
+        `{"principal":"admin"}` 就能拿到管理员权限（已复现）。
+        """
+        is_admin = _is_admin_token(x_admin_token)
+
+        agent_token = os.environ.get("AGENT_TOKEN", "").strip()
+        is_agent = bool(agent_token) and security.constant_time_equals(x_agent_token, agent_token)
+
+        if is_agent:
+            # 服务间调用：允许传 agent@<origin>，但仍限制为 agent 主体
+            if body_principal and body_principal.startswith("agent"):
+                return body_principal
+            return "agent"
+        if is_admin:
+            # 管理员可以声明"以某个 QQ 身份触发"用于测试，但降级为 agent 语义
+            if body_principal and body_principal.startswith("agent"):
+                return body_principal
+            return "admin"
+        # 未认证：忽略任何自报身份
+        return "qq:anonymous"
+
+    @app.get("/api/actions/catalog", dependencies=[Depends(require_admin)])
+    def actions_catalog():
+        return {
+            "actions": actions_registry.catalog(),
+            "risks": actions_authz.risk_summary(),
+            "agent_tier": actions_authz.agent_tier(),
+            "tier_label": actions_authz.TIER_LABEL[actions_authz.agent_tier()],
+            "l2_enabled": actions_authz.l2_enabled(),
+        }
+
+    @app.post("/api/actions/execute")
+    async def actions_execute(body: ActionExecuteIn,
+                              x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+                              x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+                              x_channel_token: str | None = Header(default=None, alias="X-Channel-Token")):
+        """执行动作。
+
+        权限由 principal 决定，不依赖管理员令牌本身——
+        带管理员令牌只说明"调用方是控制台"，具体能做什么仍走策略判定。
+
+        但**调用方必须先证明自己是可信服务**：没有任何令牌的匿名请求
+        仍被判成 qq:anonymous 并允许 L0，等于把「读服务器文件/进程列表」
+        暴露给公网（已复现：匿名 fs.read 读到 allow_roots 内文件）。
+        """
+        channel_token = os.environ.get("CHANNEL_TOKEN", "").strip()
+        trusted = (
+            _is_admin_token(x_admin_token)
+            or (bool(os.environ.get("AGENT_TOKEN", "").strip()) and security.constant_time_equals(
+                x_agent_token, os.environ.get("AGENT_TOKEN", "").strip()))
+            or (bool(channel_token) and security.constant_time_equals(x_channel_token, channel_token))
+        )
+        if not trusted:
+            raise HTTPException(401, "需要管理员令牌或服务间令牌")
+        principal = _principal_from(body.principal, x_admin_token, x_agent_token)
+        try:
+            result = await actions_service.execute(
+                action=body.action,
+                params=body.params or {},
+                principal_raw=principal,
+                session_id=body.session_id,
+                idempotency_key=body.idempotency_key,
+                approval_id=body.approval_id,
+                account_id=body.account_id,
+            )
+        except actions_service.ActionError as e:
+            raise HTTPException(e.status, str(e), headers=None)
+        return result
+
+    @app.get("/api/actions/logs", dependencies=[Depends(require_admin)])
+    def actions_logs(limit: int = 100, status: str | None = None,
+                     action: str | None = None, risk: int | None = None):
+        return {"entries": store.action_log_list(limit=limit, status=status, action=action, risk=risk)}
+
+    @app.get("/api/approvals", dependencies=[Depends(require_admin)])
+    def approvals_list(status: str = "pending"):
+        return {"entries": store.approval_list(status=status)}
+
+    @app.get("/api/approvals/{approval_id}", dependencies=[Depends(require_admin)])
+    def approval_detail(approval_id: str):
+        ap = store.approval_get(approval_id)
+        if not ap:
+            raise HTTPException(404, "审批不存在")
+        return ap
+
+    class ApprovalDecideIn(BaseModel):
+        approved: bool
+        reason: str = ""
+
+    @app.post("/api/approvals/{approval_id}/decide", dependencies=[Depends(require_admin)])
+    def approval_decide(approval_id: str, body: ApprovalDecideIn):
+        """一次决策一个入口：批准与拒绝只差一个布尔，不值得两条路由两套前端调用。"""
+        try:
+            if body.approved:
+                return actions_service.approve(approval_id, decided_by="admin")
+            return actions_service.deny(approval_id, decided_by="admin", reason=body.reason)
+        except actions_service.ActionError as e:
+            raise HTTPException(e.status, str(e))
+
+    @app.get("/api/admin/audit/verify", dependencies=[Depends(require_admin)])
+    def audit_verify(from_id: int | None = None):
+        return store.verify_audit_chain(from_id)
+
+    @app.get("/api/executor/health", dependencies=[Depends(require_admin)])
+    async def executor_health():
+        """电脑执行器健康。核心侧只做 HTTP 探测，不在本进程执行任何本地命令。"""
+        return await executor_client.health()
+
+    @app.get("/api/gateway/health", dependencies=[Depends(require_admin)])
+    async def gateway_health():
+        """QQ 网关健康（协议端是否已连接）。"""
+        return await actions_client.probe()
+
+    @app.get("/api/admin/schema", dependencies=[Depends(require_admin)])
+    def admin_schema():
+        """数据库迁移版本与各表容量。"""
+        return {"schema_version": store.schema_version(), "tables": store.data_stats()}
+
+    @app.post("/api/admin/purge", dependencies=[Depends(require_admin)])
+    def admin_purge(days: int = 180):
+        """清理超过保留期的运营数据。
+
+        审计链 audit_chain 永不删除（哈希链完整性），只清理可再生的运营表。
+        """
+        try:
+            removed = store.purge_old_data(days)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        store.append_audit("admin", "data.purge", {"days": days, "removed": removed})
+        return {"days": days, "removed": removed}
+
+    @app.get("/api/admin/outbox", dependencies=[Depends(require_admin)])
+    def admin_outbox():
+        return {"stats": store.outbox_stats()}
+
+    @app.get("/api/websearch/status")
+    def websearch_status():
+        """联网搜索可用性（前端用它决定是否显示开关）。"""
+        from core import websearch
+
+        return {
+            "available": websearch.available(),
+            "provider": websearch.provider(),
+            "backends": websearch.backend_status(),
+            "hint": None if websearch.available() else (
+                "未配置搜索服务。默认自动使用免 Key 的 ddgs（装 ddgs 即启用）；"
+                "也可设 SEARCH_PROVIDER + 对应密钥：TAVILY_API_KEY / SERPER_API_KEY / SEARXNG_URL"
+            ),
+        }
+
+    # ---- 表情包库：gateway 学习的群友梗图（只读浏览 + 管理员删除）----
+    @app.get("/api/emotes", dependencies=[Depends(require_admin)])
+    def emotes_list(q: str = "", limit: int = 120):
+        """表情包索引。数据源 = gateway 的 EmoteLib（index.json + tags.json）。
+
+        视觉标签存在独立的 tags.json（按 data 路径索引），不在 index.json 条目里，
+        所以必须经 ``lib.tags(data)`` 取，不能直接读 ``it["tags"]``——
+        否则控制台永远显示 kind 回退值（"image"），搜索也搜不到标签。
+        """
+        import pathlib as _pathlib
+
+        from gateway.humanize import EmoteLib
+
+        emote_dir = _pathlib.Path(os.environ.get("GATEWAY_EMOTE_DIR")
+                                  or (_pathlib.Path.home() / "napcat" / "emotes"))
+        lib = EmoteLib(str(emote_dir / "index.json"))
+
+        def _row(it: dict) -> dict:
+            data = str(it.get("data") or "")
+            return {
+                "kind": it.get("kind"),
+                "summary": it.get("summary") or "",
+                "data": data,
+                "group": it.get("group"),
+                "ts": it.get("ts"),
+                "tags": lib.tags(data) or "",
+                "hits": it.get("hits") or 0,
+            }
+
+        rows = [_row(it) for it in lib.items]  # 新条目在前
+        if q.strip():
+            qq = q.strip().lower()
+            rows = [r for r in rows
+                    if qq in (r["summary"] or "").lower() or qq in (r["tags"] or "").lower()]
+        return {
+            "total": len(rows),
+            "dir": str(emote_dir),
+            "items": rows[: max(1, min(limit, 300))],
+        }
+
+    @app.delete("/api/emotes/{ts}", dependencies=[Depends(require_admin)])
+    def emote_delete(ts: str):
+        """按 ts 删除一条表情（索引 + 磁盘文件），供清理低质图。"""
+        import pathlib as _pathlib
+
+        from gateway.humanize import EmoteLib
+
+        emote_dir = _pathlib.Path(os.environ.get("GATEWAY_EMOTE_DIR")
+                                  or (_pathlib.Path.home() / "napcat" / "emotes"))
+        lib = EmoteLib(str(emote_dir / "index.json"))
+        target = next((it for it in lib.items if str(it.get("ts")) == ts), None)
+        if not target:
+            raise HTTPException(404, "表情不存在或已被删除")
+        try:
+            data_path = _pathlib.Path(target.get("data") or "")
+            if data_path.exists() and emote_dir in data_path.resolve().parents:
+                data_path.unlink()
+        except OSError:
+            pass
+        before = len(lib.items)
+        lib.items = [it for it in lib.items if str(it.get("ts")) != ts]
+        lib.save()
+        store.append_audit("admin", "emote.deleted", {"ts": ts, "summary": target.get("summary")})
+        return {"ok": len(lib.items) < before, "remaining": len(lib.items)}
+
+    @app.get("/api/emotes/file", include_in_schema=False)
+    def emote_file(path: str, x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+        """表情图片文件（管理员令牌）。realpath 限制在 emote 目录内，防穿越。"""
+        import pathlib as _pathlib
+
+        from fastapi.responses import FileResponse
+
+        if not _is_admin_token(x_admin_token):
+            raise HTTPException(401, "需要管理员令牌")
+        emote_dir = (_pathlib.Path(os.environ.get("GATEWAY_EMOTE_DIR")
+                                   or (_pathlib.Path.home() / "napcat" / "emotes"))).resolve()
+        cand = (_pathlib.Path(path)).resolve()
+        if emote_dir != cand and emote_dir not in cand.parents:
+            raise HTTPException(403, "路径不在表情包目录内")
+        if not cand.is_file():
+            raise HTTPException(404, "文件不存在")
+        return FileResponse(cand)
+
+    @app.get("/api/channels/adapters", dependencies=[Depends(require_admin)])
+    def channel_adapters():
+        """渠道适配器与能力矩阵。
+
+        静态表来自 core/adapters_registry.py（谁接了什么一目了然）；
+        网关在线时再叠加运行时状态，没上线就是 offline，不假装有渠道。
+        """
+        from core import adapters_registry
+
+        runtime = dict(app.state.gateway_channels).get("onebot_v11") or {}
+        live = list((runtime.get("detail") or {}).get("capabilities") or [])
+        out = []
+        for a in adapters_registry.catalog():
+            key = a["key"]
+            if key == "qq":
+                caps = sorted(live) if live else a["capabilities"]
+                status = runtime.get("status", "offline")
+            else:
+                caps, status = a["capabilities"], "builtin"
+            out.append({**a, "status": status, "live_capabilities": caps})
+        return {"adapters": out}
+
+    class AccountIn(BaseModel):
+        channel: str
+        platform_uid: str
+        display_name: str = ""
+
+    @app.get("/api/accounts", dependencies=[Depends(require_admin)])
+    def accounts_list():
+        """已登记的渠道账号。一个 QQ 号、一个微信号各是一条，后续 session 关联到它。"""
+        return {"accounts": store.list_accounts()}
+
+    @app.post("/api/accounts", dependencies=[Depends(require_admin)])
+    def accounts_upsert(body: AccountIn):
+        if not body.channel.strip() or not body.platform_uid.strip():
+            raise HTTPException(400, "channel 与 platform_uid 都不能为空")
+        return {"account": store.upsert_account(body.channel.strip(), body.platform_uid.strip(), body.display_name.strip())}
+
+    # ============================================================
+    # Agent 多步任务（ReAct）
+    # ============================================================
+
+    class AgentRunIn(BaseModel):
+        goal: str
+        principal: str | None = None
+        session_id: str | None = None
+        max_steps: int | None = None
+        # true 时立即返回 run_id，任务在后台跑；控制台据此轮询进度并支持取消。
+        # 默认 false 保持同步语义（脚本/自动化调用可直接拿结果）。
+        background: bool = False
+
+    # 运行中的取消信号：run_id -> threading.Event
+    # 单 worker 部署下够用；多 worker 时改为查库标志（见计划阶段 3）
+    app.state.run_cancels = {}
+    # 后台任务句柄：避免 asyncio 回收未完成的任务（fire-and-forget 会被 GC 掉）
+    app.state.run_tasks = {}
+
+    @app.post("/api/agent/run")
+    async def agent_run(body: AgentRunIn,
+                        x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+                        x_agent_token: str | None = Header(default=None, alias="X-Agent-Token")):
+        """跑一次多步任务。goal 是自然语言目标。
+
+        与 /api/actions/execute 的区别：那个执行单个动作，这个让模型自己规划多步。
+        """
+        if not body.goal.strip():
+            raise HTTPException(400, "任务目标不能为空")
+        agent_token = os.environ.get("AGENT_TOKEN", "").strip()
+        _agent_cfg = config.get_config()
+        _local_agent = local_models.small_model_mode(_agent_cfg)
+        # 2 核机器上给 2.5B 看 41 个动作会 prompt eval 到 180s 以上；
+        # 本地只开放只读、少而稳的一套，避免多步任务第一步就 ReadTimeout。
+        _local_actions = ({"now", "get_status", "get_group_list", "get_group_info",
+                           "get_group_member_list", "get_group_msg_history",
+                           "get_group_file_list", "fs.list", "fs.read"}
+                         if _local_agent else None)
+        trusted = (
+            _is_admin_token(x_admin_token)
+            or (bool(agent_token) and security.constant_time_equals(x_agent_token, agent_token))
+        )
+        if not trusted:
+            # 未认证的任务会直接落到 qq:anonymous，仍能白烧最多 120s 的模型调用
+            raise HTTPException(401, "需要管理员令牌或服务间令牌")
+        limiter: security.RateLimiter = app.state.limiter
+        if not limiter.allow("agent-run:global", window_s=60, max_n=30):
+            raise HTTPException(429, "任务提交过于频繁，请稍后再试")
+        principal_raw = _principal_from(body.principal, x_admin_token, x_agent_token)
+
+        # 预算可由请求覆盖步数（其余仍走环境变量）
+        budget = {}
+        if body.max_steps is not None:
+            budget["max_steps"] = max(1, min(int(body.max_steps), 20))
+
+        import threading
+        import uuid as _uuid
+
+        from core import agent_llm, agent_loop
+
+        cancel = threading.Event()
+        run_id = _uuid.uuid4().hex
+        # 先登记再启动：这样任务一开跑就能被取消，不必等 run_id 回传
+        app.state.run_cancels[run_id] = cancel
+
+        async def llm_call(messages, tools):
+            return await agent_llm.call_llm(messages, tools)
+
+        async def execute_run():
+            try:
+                return await agent_loop.run_agent(
+                    goal=body.goal.strip(),
+                    principal_raw=principal_raw,
+                    llm_call=llm_call,
+                    session_id=body.session_id,
+                    budget=budget or None,
+                    cancel_event=cancel,
+                    run_id=run_id,
+                    allowed_tool_names=_local_actions,
+                )
+            finally:
+                app.state.run_cancels.pop(run_id, None)
+
+        if body.background:
+            # 立即返回：多步任务最长可跑 120s，同步等待会让反向代理超时，
+            # 而且 run_id 要到跑完才拿到，取消接口在 UI 上等于不存在（已复现）。
+            task = asyncio.create_task(execute_run())
+            app.state.run_tasks[run_id] = task
+
+            def _cleanup(t, _rid=run_id):
+                app.state.run_tasks.pop(_rid, None)
+                if t.cancelled():
+                    return
+                exc = t.exception()
+                if exc:  # 后台任务的异常无人 await，必须自己记日志
+                    ev.error("background agent run failed: %s: %s",
+                             type(exc).__name__, str(exc)[:200])
+
+            task.add_done_callback(_cleanup)
+            return {
+                "run_id": run_id, "status": "running", "answer": "",
+                "usage": {"steps": 0, "tool_calls": 0, "tokens": 0, "cost": 0.0},
+                "steps": [], "error": "",
+            }
+
+        try:
+            result = await execute_run()
+        except Exception as e:
+            ev.error("agent run failed: %s: %s", type(e).__name__, str(e)[:200])
+            raise HTTPException(500, f"任务执行失败：{type(e).__name__}")
+
+        return {
+            "run_id": result.run_id,
+            "status": result.status,
+            "answer": result.answer,
+            "usage": result.usage,
+            "steps": [
+                {"step": s.step_no, "thought": s.thought, "action": s.action,
+                 "status": s.status, "duration_ms": s.duration_ms,
+                 "observation": (s.observation or "")[:300]}
+                for s in result.steps
+            ],
+            "error": result.error,
+        }
+
+    @app.get("/api/agent/runs", dependencies=[Depends(require_admin)])
+    def agent_runs(limit: int = 50, status: str | None = None):
+        return {"entries": store.agent_runs_list(limit=limit, status=status)}
+
+    @app.get("/api/agent/runs/{run_id}", dependencies=[Depends(require_admin)])
+    def agent_run_detail(run_id: str):
+        run = store.agent_run_get(run_id)
+        if not run:
+            raise HTTPException(404, "任务不存在")
+        return {"run": run, "steps": store.agent_steps_list(run_id)}
+
+    @app.post("/api/agent/runs/{run_id}/cancel", dependencies=[Depends(require_admin)])
+    def agent_run_cancel(run_id: str):
+        """取消一个运行中的任务。在下一个检查点生效（不强行中断正在执行的动作）。"""
+        evt = app.state.run_cancels.get(run_id)
+        if evt is None:
+            run = store.agent_run_get(run_id)
+            if not run:
+                raise HTTPException(404, "任务不存在")
+            if run["status"] != "running":
+                raise HTTPException(409, f"任务已结束（{run['status']}）")
+            raise HTTPException(409, "任务不在本进程运行（可能已转移到其他 worker）")
+        evt.set()
+        return {"run_id": run_id, "status": "cancelling"}
+
+    @app.get("/api/debug/conn", dependencies=[Depends(require_admin)])
+    def debug_conn():
+        if not os.environ.get("BIGROBOT_DEV"):
+            raise HTTPException(404, "调试接口默认关闭（设 BIGROBOT_DEV=1 打开）")
+        return {
+            "visitor_sessions": list(hub.visitor_conns.keys()),
+            "visitor_total": sum(len(v) for v in hub.visitor_conns.values()),
+            "operator_total": len(hub.operator_conns),
+        }
+
+    @app.websocket("/ws/operator")
+    async def ws_operator(ws: WebSocket):
+        # 管理端实时推送：通过 Sec-WebSocket-Protocol 子协议传 token（避免 query string 进 access log / 浏览器历史）
+        # 客户端写法：new WebSocket(url, ["bigrobot-admin", token])
+        token = security.admin_token()
+        if not token:
+            await ws.close(code=4401)
+            return
+        subprotocols = ws.headers.get("sec-websocket-protocol", "")
+        parts = [p.strip() for p in subprotocols.split(",")]
+        # 约定 ["bigrobot-admin", "<token>"]
+        client_token = parts[1] if len(parts) >= 2 else ""
+        if not security.constant_time_equals(client_token, token):
+            try:
+                from core import remote
+                if not remote.validate(client_token):
+                    await ws.close(code=4401)
+                    return
+            except Exception:
+                await ws.close(code=4401)
+                return
+        # 握手时必须回选 subprotocol，否则浏览器认为握手失败
+        await ws.accept(subprotocol="bigrobot-admin")
+        await hub.connect_operator(ws, already_accepted=True)
+
+    @app.websocket("/ws/{sid}")
+    async def ws(sid: str, ws: WebSocket, secret: str | None = None):
+        """访客实时通道。
+
+        secret 优先从 Sec-WebSocket-Protocol 子协议取（["bigrobot-visitor", secret]）；
+        query 参数保留兼容，但**会进 access log**（已复现：uvicorn 把
+        `?secret=...` 原样打印），生产应走子协议。
+        """
+        subprotocols = ws.headers.get("sec-websocket-protocol", "")
+        parts = [p.strip() for p in subprotocols.split(",")]
+        proto_secret = parts[1] if len(parts) >= 2 and parts[0] == "bigrobot-visitor" else ""
+        if not store.check_session_secret(sid, proto_secret or secret or ""):
+            await ws.close(code=4401)
+            return
+        if proto_secret:
+            # 浏览器要求握手回选子协议，否则连接会被判失败
+            await ws.accept(subprotocol="bigrobot-visitor")
+            await hub.connect(sid, ws, already_accepted=True)
+        else:
+            await hub.connect(sid, ws)
+
+    # ---- 单端口模式：可选托管前端构建产物（BIGROBOT_STATIC_DIR=frontend/dist）----
+    # 必须最后调用：兜底路由会吞掉所有未匹配请求
+    from core import spa as spa_mod
+
+    spa_mod.mount_spa(app, os.environ.get("BIGROBOT_STATIC_DIR", ""))
+
+    return app
+
+
+app = create_app()

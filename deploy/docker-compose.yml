@@ -1,0 +1,162 @@
+# 用法（在仓库根执行）：
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d
+# 注意必须带 --env-file .env：变量插值默认读编排文件同目录的 .env，而令牌与
+# BIGROBOT_BIND / NAPCAT_QQ 都在仓库根的 .env 里，漏了会静默退回默认值。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    container_name: bigrobot-napcat
+    environment:
+      - ACCOUNT=${NAPCAT_QQ:-}
+      # ws：让 NapCat 正向监听 3001，与 gateway 的 ONEBOT_WS_URL 对齐
+      - MODE=ws
+      # 控制台「扫码登录」用同一枚令牌走容器内网取二维码，令牌不出服务端
+      - WEBUI_TOKEN=${NAPCAT_WEBUI_TOKEN:-bigrobot-local}
+      - TZ=Asia/Shanghai
+    # WebUI 仅绑本机：扫码登录用（SSH 隧道或本机浏览器访问）。
+    # 3001（OneBot WS）不对外发布——gateway 走 compose 内网直连，防公网裸奔。
+    ports:
+      - "127.0.0.1:6099:6099"
+    volumes:
+      # QQ 登录凭据必须持久化，否则每次重建容器都要重新扫码
+      - napcat_qq:/app/.config/QQ
+      - napcat_config:/app/napcat/config
+      - napcat_plugins:/app/napcat/plugins
+    restart: unless-stopped
+
+  core:
+    # 构建上下文必须是仓库根：Dockerfile 在根目录，且需要拷 core/ gateway/ frontend/
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: bigrobot-core:latest
+    container_name: bigrobot-core
+    command: python -m uvicorn core.main:app --host 0.0.0.0 --port 8010 --workers 1
+    # .env 由 scripts/deploy.sh 生成在仓库根，与 compose 文件同级的上一层
+    env_file:
+      - ../.env
+    environment:
+      - BIGROBOT_DB=/data/cs_agent.db
+      # 知识库与检索索引也放持久卷，否则容器重建会退回镜像内种子
+      - BIGROBOT_KB=/data/kb.json
+      - BIGROBOT_RETRIEVAL_DB=/data/retrieval.db
+      - BIGROBOT_STATIC_DIR=/app/frontend/dist
+      - EXECUTOR_URL=http://executor:8020
+      # 容器内用服务名访问 NapCat WebUI：127.0.0.1:6099 是宿主的回环，容器里够不着
+      - NAPCAT_WEBUI_URL=${NAPCAT_WEBUI_URL:-http://napcat:6099}
+      - NAPCAT_WEBUI_TOKEN=${NAPCAT_WEBUI_TOKEN:-bigrobot-local}
+      - TZ=Asia/Shanghai
+    volumes:
+      - core_data:/data
+      # 核心代码也挂仓库：改质量闸门这种小改动只需 restart，不必重建镜像
+      - ../core:/app/core:ro
+    # 镜像以 uid 10001 运行；命名卷首次创建时由 Docker 用镜像内 /data 属主初始化，
+    # 若从旧版本（root 运行）升级，先执行一次：
+    #   docker run --rm -v bigrobot_core_data:/data alpine chown -R 10001:10001 /data
+    user: "10001:10001"
+    # 只暴露给编排网络：对外端口由 console 代理接管并注入管理令牌
+    expose:
+      - "8010"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8010/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+    # 资源限额：防止单进程吃满宿主（SQLite + 单 worker，1 CPU / 1GB 足够）
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+
+  # 控制台入口：对外发布 8010，并注入 X-Admin-Token。
+  # 直连 core 时浏览器没有令牌，扫码页会 401；由服务端注入后浏览器无需持有令牌。
+  console:
+    image: caddy:2-alpine
+    container_name: bigrobot-console
+    env_file:
+      - ../.env
+    volumes:
+      - ./console-proxy.Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "${BIGROBOT_BIND:-127.0.0.1}:8010:8010"
+    depends_on:
+      core:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  gateway:
+    # 复用 core 构建出的镜像，不重复构建（同一 Dockerfile、同一上下文）
+    image: bigrobot-core:latest
+    container_name: bigrobot-gateway
+    command: python gateway/bot.py
+    env_file:
+      - ../.env
+    environment:
+      - CORE_BASE_URL=http://core:8010
+      - GATEWAY_DATA_DIR=/home/bigrobot/data
+      - ONEBOT_WS_URL=ws://napcat:3001
+      # 网关内部动作端点必须监听容器网卡，否则 core 连不上（本机默认回环）
+      - HOST=0.0.0.0
+      - PORT=8011
+      - TZ=Asia/Shanghai
+    # 代码直接挂仓库目录：改网关只 git pull + restart，不必重建镜像
+    # （这台机器拉 PyPI 很慢，一次重建要十几分钟）
+    volumes:
+      - ../gateway:/app/gateway:ro
+      # 表情包库要跨重建存活，必须单独挂卷（否则 replcate 一次就清零）
+      - gateway_emotes:/home/bigrobot/napcat/emotes
+      # 关键词/欢迎语/违禁词等群管配置：必须持久化，重建不能丢
+      - gateway_data:/home/bigrobot/data
+    depends_on:
+      core:
+        condition: service_healthy
+    # 镜像自带的 HEALTHCHECK 探的是 core 的 8010，网关跑的是 8011，
+    # 不覆盖就会一直显示 unhealthy（实际服务是好的）
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',8011),3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+    logging: *default-logging
+
+  # 电脑执行器：与 core 同机、仅容器网络内可达。
+  # 需要授权宿主目录时，在 .env 里设 EXECUTOR_WORKDIR（宿主路径），挂载为 /work。
+  executor:
+    image: bigrobot-core:latest
+    container_name: bigrobot-executor
+    command: python -m executor.main
+    env_file:
+      - ../.env
+    environment:
+      - EXECUTOR_BIND=0.0.0.0
+      - EXECUTOR_PORT=8020
+      - EXECUTOR_POLICY_PATH=/work/policy.json
+      - TZ=Asia/Shanghai
+    volumes:
+      # 只挂你需要它操作的目录；不要挂 / 或用户主目录
+      - "${EXECUTOR_WORKDIR:-./exec_work}:/work"
+    # 不发布端口：只有 core 通过容器内网访问
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  gateway_emotes:
+  gateway_data:
+  core_data:
+  napcat_qq:
+  napcat_config:
+  napcat_plugins:
