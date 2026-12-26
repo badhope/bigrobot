@@ -1,0 +1,71 @@
+# bigrobot-persona — 角色卡 · 人设注入 · 输出质量闸门
+
+BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用框架：把 `bigrobot_persona_core/data/characters/*.json` 里的角色卡渲染成系统提示词，注入 Chat 管线，并在回复发出前做确定性质量体检与可选重写。
+
+> 本仓库只放通用框架与中性示例角色 `demo`（小满）。具体角色内容、专属立场/话术/业务知识请自行放在部署侧的私有角色卡里，不要提交到本仓库。
+
+## 功能
+
+1. **角色卡注入**：16 张内置角色卡渲染为静态系统提示词；支持全局切换与单会话覆盖。
+2. **输出质量闸门**：确定性规则体检 + 角色守卫；支持 `off` / `audit` / `rewrite` / `ensemble` 四种模式；仅在改写结果分数确实更高时采用。
+3. **识图**：当前消息或引用消息里的原图会直接附到本轮 user 多模态内容，最多 4 张（可配置）。
+4. **角色能力边界声明**：`/persona caps` 查看声明式 tools/skills/mcp/extensions 白名单（仅校验与展示，实际工具开关仍由 LangBot 控制）。
+5. **评测脚本**：`eval/` 提供通用评测/多轮/压力测试/角色一致性 harness，可用 OpenAI 兼容端点运行。
+
+## 安装与配置
+
+```bash
+lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
+```
+
+插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
+
+权限：`storage.plugin`、`models.read`、`models.invoke`。
+
+## 角色卡结构
+
+`data/characters/<id>.json` 是唯一事实源。渲染顺序：`你是「名字」。tagline` →【设定事实】→【身份】【来历】【所处的世界】【外形】【性格】【习惯与癖好】【关系】【说话方式】【小动作与口癖】【分寸与红线】→【经历年表】→【专业底稿】→【场景反应手册】→【参考语气】→【不许做的事】→【资料没有的事】。
+
+字段：`id`、`name`、`tagline`、`fields`、`narrative`、`lore`、`knowledge`、`playbook`、`taboos`、`voice_samples`、`catchphrases`、`temperature`、`version`、`unknown_policy`。
+
+内置 16 张卡：`demo` 小满（默认，中性示例）、`zero` 零、`secretary` 白、`minimal` 剪、`presale` 岚、`tech` 椋、`analyst` 数、`researcher` 砚、`socratic` 问、`study-coach` 岸、`interview-coach` 影、`creative` 栗、`copywriter` 棠、`schedule` 时、`companion` 澜、`warm` 满。
+
+### 换成自己的角色/内容
+
+- 在 `data/characters/` 新增 `<your_id>.json`，把 `default_persona` 指向它；或在部署时用私有 overlay 覆盖插件目录后重新 `lbp build`。
+- 角色专属的立场判定、兜底话术、尾部提醒等策略建议放在私有构建里扩展，不要硬编码进公共模板。
+- 代码里所有日志、文档、测试与默认值使用占位 id/号码（`demo`、`1000001` 等），不要写真实账号或具体争议内容。
+- `CharacterCard.render()` 带实例级缓存，同一条回复多次审计/重写不会重复拼接。
+
+## 质量闸门规则码
+
+- **high（触发重写）**：`empty`、`ai_self`、`capability_refusal`、`json_leak`、`fake_handoff`、`product_dodge`、`model_leak`、`filter_leak`、`internal_id_leak`、`medical_prescribe`、`crisis_steps`、`incivility`、`real_tragedy_joke`、`sexual_joke`、`identity_missing`，以及角色守卫映射的 `char_*`。
+- **mid（记录；部分触发整段重答）**：`markdown`、`emoji`、`service_tone`、`chat_too_long`、`too_long`、`marker_only`、`catchphrase_only`、`catchphrase_repeat`、`loop_text`、`truncated`、`identity_enum`、`claude_self`、`meta_script`、`repeat_phrase`、`echo_question`。
+- **low**：`too_many_paragraphs`、`echo_user`。
+
+`rewrite` 用同套规则复查结果，分数必须高于原文才替换；失败保留原文。
+
+## 命令（需管理员权限）
+
+| 命令 | 作用 |
+|---|---|
+| `/persona` / `status` | 状态与统计 |
+| `/persona list` | 列出角色卡 |
+| `/persona show <id>` | 角色卡预览 |
+| `/persona use <id>` / `use <id> here` | 全局/本会话切换角色 |
+| `/persona on` / `off` | 恢复默认角色 / 关闭注入 |
+| `/persona clear` / `clear global` | 清除本会话覆盖 / 恢复默认 |
+| `/persona check <文本>` | 体检一段回复 |
+| `/persona stats` / `reset-stats` | 统计 / 清空统计 |
+| `/persona caps [id]` | 查看能力边界声明 |
+
+## 测试
+
+```bash
+python -m pytest tests -q
+lbp build
+```
+
+## 数据与隐私
+
+插件存储键 `bigrobot_persona_state_v1`，只保存当前角色、会话覆盖、统计与最近 20 条体检摘要；用户原话只保存在内存（每个会话最近 1 条）。不要把具体业务角色卡、真实群聊内容或密钥提交到公开仓库。

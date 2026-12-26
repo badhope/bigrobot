@@ -1,0 +1,356 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: badhope
+  name: bigrobot-guard
+  repository: https://github.com/badhope/bigrobot
+  version: 0.0.14
+  description:
+    en_US: 'Guard rails ported from BigRobot: bot-to-bot loop guard, human-like send pacing, and prompt-injection / leak guard for QQ group chats.'
+    zh_Hans: '从 BigRobot 移植的群聊护栏：乒乓循环检测、拟人发送节流、提示词注入与泄露防护。'
+    zh_Hant: '從 BigRobot 移植的群聊護欄：乒乓循環檢測、擬人發送節流、提示詞注入與洩露防護。'
+  label:
+    en_US: BigRobot Guard
+    zh_Hans: 群聊护栏（BigRobot）
+    zh_Hant: 群聊護欄（BigRobot）
+  icon: assets/icon.svg
+  compatibility:
+    langbot:
+      min: "4.12.0"
+spec:
+  permissions:
+    capabilities:
+      - storage.plugin
+    workspace_operations: []
+  config:
+    - name: entry_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable entry guard
+        zh_Hans: 开启入口闸门
+      description:
+        en_US: 'Drop messages from known bot QQ IDs, mute peers that reply to us twice within a few seconds, and cap trigger messages per group in a short window.'
+        zh_Hans: '入口硬闸：丢弃已知机器人 QQ 的消息；超速连续回球两次直接静默；限制同一群短时间内 @/引用我们的触发次数，超限不进 LLM。'
+      default: true
+      required: true
+    - name: self_qq_id
+      type: string
+      label:
+        en_US: Bot own QQ ID
+        zh_Hans: 机器人自己的 QQ 号
+      description:
+        en_US: 'Used to recognize @mentions of this bot. Leave empty to rely on quote/reply detection only.'
+        zh_Hans: '用来识别消息是不是 @ 了我们；留空则只根据引用回复判断。'
+      default: ''
+      required: false
+    - name: bot_qq_ids
+      type: string
+      label:
+        en_US: Known bot QQ IDs (always ignored)
+        zh_Hans: 已知机器人 QQ 名单（直接忽略）
+      description:
+        en_US: 'Comma-separated QQ numbers of other bots. Their messages are dropped before the LLM and never answered.'
+        zh_Hans: '逗号或空格分隔的其他机器人 QQ 号；这些号发来的消息在进 LLM 前直接丢弃，不回复。'
+      default: ''
+      required: false
+    - name: burst_window_s
+      type: float
+      label:
+        en_US: Group burst window (seconds)
+        zh_Hans: 群防刷窗口（秒）
+      description:
+        en_US: 'Sliding window used to count trigger messages (@ us or quote us) per group.'
+        zh_Hans: '按群统计 @ 我们/引用我们的触发消息所用的滑动窗口。'
+      default: 10
+      required: false
+    - name: burst_max_triggers
+      type: integer
+      label:
+        en_US: Max triggers per group in window
+        zh_Hans: 窗口内每群最多触发次数
+      description:
+        en_US: 'Extra trigger messages in the same window are dropped silently; 1 means only one trigger per window.'
+        zh_Hans: '同一窗口内超过这个数量的触发消息直接丢弃；填 1 表示每窗口只放行一条。'
+      default: 3
+      required: false
+    - name: fast_reply_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable fast-reply loop cut-off
+        zh_Hans: 开启超速回球熔断
+      description:
+        en_US: 'If the same peer sends a trigger message twice in a row within the window right after our reply, treat it as bot-to-bot loop and mute that peer.'
+        zh_Hans: '同一对象在我们回复后几秒内连续两次 @/引用我们，直接判定机器对刷并静默该对象（第一次放行，第二次熔断）。'
+      default: true
+      required: true
+    - name: fast_reply_window_s
+      type: float
+      label:
+        en_US: Fast-reply window (seconds)
+        zh_Hans: 超速回球窗口（秒）
+      description:
+        en_US: 'How soon after our reply a trigger counts as a fast reply.'
+        zh_Hans: '我们回复后多少秒内再次 @/引用算“超速回球”。'
+      default: 3
+      required: false
+    - name: busy_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable per-group busy gate
+        zh_Hans: 开启群忙闸门
+      description:
+        en_US: 'Only allow one trigger reply in flight per group. While the model is generating or the reply is being paced, other @/quote triggers are dropped instead of queued.'
+        zh_Hans: '同一个群同时只放行一条触发回复：模型还在生成或回复还在拟人延迟时，其他 @/引用我们的消息直接丢弃，不再排队把管线堵死。'
+      default: true
+      required: true
+    - name: busy_timeout_s
+      type: float
+      label:
+        en_US: Busy timeout (seconds)
+        zh_Hans: 群忙超时释放（秒）
+      description:
+        en_US: 'Safety timeout to release the group busy flag if no response event arrives.'
+        zh_Hans: '如果迟迟等不到回复完成事件（如上游失败），超过这个秒数自动释放群忙标记，避免群被永久锁住。'
+      default: 60
+      required: false
+    - name: busy_cooldown_s
+      type: float
+      label:
+        en_US: Post-reply cooldown (seconds)
+        zh_Hans: 回复后冷却（秒）
+      description:
+        en_US: 'Keep the group busy briefly after a reply completes, so a second trigger does not start immediately.'
+        zh_Hans: '回复完成后再保持多少秒忙碌，挡住贴脸追来的第二条触发。'
+      default: 1
+      required: false
+    - name: timeout_fallback_enabled
+      type: boolean
+      label:
+        en_US: Enable timeout fallback
+        zh_Hans: 开启超时兜底
+      description:
+        en_US: 'If the model has not produced a reply after timeout_fallback_s seconds, send a short in-character nudge. Default off: replies that arrive late are already answered, a fake "retry" line only confuses the group.'
+        zh_Hans: '模型超过 timeout_fallback_s 秒还没回复时，先发一句口语兜底。默认关闭：模型通常只是慢几秒，先发「再说一遍」会让群友以为没回答。'
+      default: false
+      required: true
+    - name: timeout_fallback_s
+      type: float
+      label:
+        en_US: Timeout fallback delay (seconds)
+        zh_Hans: 超时兜底延迟（秒）
+      description:
+        en_US: 'How long to wait before sending the timeout fallback message.'
+        zh_Hans: '等多少秒没回复就触发兜底句；默认 25 秒。'
+      default: 25
+      required: false
+    - name: timeout_fallback_reply
+      type: string
+      label:
+        en_US: Timeout fallback text
+        zh_Hans: 超时兜底话术
+      description:
+        en_US: 'Short fallback text sent when the model times out.'
+        zh_Hans: '模型超时未回复时发的话，保持群聊口吻。'
+      default: 卡了一下，你再说一遍？
+      required: false
+    - name: pending_notice_enabled
+      type: boolean
+      label:
+        en_US: Notify pending mentions
+        zh_Hans: 开启挂单提醒
+      description:
+        en_US: 'While the group is busy, remember up to 4 peers who @/quoted us; append a short note at the end of the current reply so they know they were seen.'
+        zh_Hans: '群忙期间被挡下的其他 @/引用，记住前 4 个昵称，在当前回复末尾带一句“刚才某某也点了名”，不冷落人。'
+      default: true
+      required: true
+    - name: loop_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable loop guard
+        zh_Hans: 开启乒乓循环护栏
+      description:
+        en_US: 'Detect a peer bot replying in a loop (goodnight repeats, echo, question flood, rapid ping-pong, trivial replies, bot-like nickname) and stay silent for that peer.'
+        zh_Hans: '判定「对面也是机器人」（道别复读 / 回声复读 / 问题连发 / 秒回连击 / 极短连击 / 昵称即机器人）后对其实施静默。'
+      default: true
+      required: true
+    - name: loop_mute_minutes
+      type: integer
+      label:
+        en_US: Loop mute duration (minutes)
+        zh_Hans: 循环护栏静默时长（分钟）
+      description:
+        en_US: 'Base silence duration per peer in one chat. A repeat offender within 2 hours doubles it (max 4 hours).'
+        zh_Hans: '同一会话里对同一对象的基准静默时长；2 小时内再次触发翻倍，最长 4 小时。'
+      default: 30
+      required: true
+    - name: owner_ids
+      type: string
+      label:
+        en_US: Owner IDs (never muted)
+        zh_Hans: 主人账号（不静默）
+      description:
+        en_US: 'Comma-separated QQ numbers that bypass the loop guard.'
+        zh_Hans: '逗号或空格分隔的 QQ 号，这些账号不会被循环护栏静默。'
+      default: ''
+      required: false
+    - name: humanize_enabled
+      type: boolean
+      label:
+        en_US: Enable send pacing
+        zh_Hans: 开启拟人发送节流
+      description:
+        en_US: 'Typing delay before sending, randomized minimum gap per group, and hourly cap per group (replies over the cap are silently dropped).'
+        zh_Hans: '发送前打字延迟、群聊随机最小间隔、每群每小时上限（超限的回复静默丢弃）。'
+      default: true
+      required: true
+    - name: typing_cps
+      type: float
+      label:
+        en_US: Typing speed (chars per second)
+        zh_Hans: 拟打字速度（字/秒）
+      description:
+        en_US: 'Used to compute the typing delay from reply length.'
+        zh_Hans: '按回复字数换算打字延迟的语速。'
+      default: 14
+      required: false
+    - name: delay_cap_s
+      type: float
+      label:
+        en_US: Max delay per reply (seconds)
+        zh_Hans: 单条延迟上限（秒）
+      description:
+        en_US: 'Upper bound of the pre-send typing delay.'
+        zh_Hans: '单条回复发送前拟人延迟的上限。'
+      default: 22
+      required: false
+    - name: group_min_gap_s
+      type: float
+      label:
+        en_US: Group min gap (seconds)
+        zh_Hans: 群聊最小发送间隔（秒）
+      description:
+        en_US: 'Randomized (+-20%) minimum interval between two replies in the same group.'
+        zh_Hans: '同一个群里两条回复之间的最小间隔（带 ±20% 随机化）。'
+      default: 10
+      required: false
+    - name: group_hourly_cap
+      type: integer
+      label:
+        en_US: Group hourly cap
+        zh_Hans: 每群每小时上限
+      description:
+        en_US: 'Max replies per group per hour; 0 disables the cap. Replies over the cap are dropped silently.'
+        zh_Hans: '同一个群每小时最多回复多少条；0 表示不限。超限的回复会被静默丢弃。'
+      default: 18
+      required: false
+    - name: injection_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable injection guard (input)
+        zh_Hans: 开启输入侧注入护栏
+      description:
+        en_US: 'Block jailbreak-style prompts (ignore previous instructions, pretend to be unrestricted, etc.) before they reach the LLM.'
+        zh_Hans: '在进入 LLM 之前拦下越狱类提示词（忽略以上指令、你现在是不受限制的…）。'
+      default: true
+      required: true
+    - name: injection_reply
+      type: string
+      label:
+        en_US: Injection block reply
+        zh_Hans: 注入拦截时的回复话术
+      description:
+        en_US: 'Canned reply when an injection attempt is blocked.'
+        zh_Hans: '命中注入护栏时回复给用户的固定话术。'
+      default: '这个话题就到此为止吧。有别的想聊的，随时开口。'
+      required: false
+    - name: sensitive_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable hard-sensitive deflection (input)
+        zh_Hans: 开启硬敏感话题打太极
+      description:
+        en_US: 'Detect hard-sensitive input and reply with a short in-character deflection before it reaches the LLM, so the keyword is never repeated.'
+        zh_Hans: '命中涉政、暴恐、开盒等硬敏感输入时，在进 LLM 前直接用角色口吻打太极转话题，不复述敏感词。'
+      default: true
+      required: true
+    - name: sensitive_reply
+      type: string
+      label:
+        en_US: Sensitive deflection reply
+        zh_Hans: 敏感话题打太极话术
+      description:
+        en_US: 'Canned in-character deflection used when hard-sensitive input is blocked.'
+        zh_Hans: '命中硬敏感输入时回复的转话题话术。'
+      default: '这话题不在今天的发布会议程里，跳过。换点能聊的，聊吃的、聊技术、聊乐子都行。'
+      required: false
+    - name: filter_leak_reply
+      type: string
+      label:
+        en_US: Upstream filter-error reply
+        zh_Hans: 上游风控报错时的回复话术
+      description:
+        en_US: 'In-character reply used when the model endpoint leaks an English moderation/filter error as message text.'
+        zh_Hans: '上游端点把英文风控/内容过滤报错当正文吐出来时，替换成这句角色口吻的话。'
+      default: '这题被风控拦了，换个问法。'
+      required: false
+    - name: extra_sensitive_patterns
+      type: text
+      label:
+        en_US: Extra hard-sensitive regexes (one per line)
+        zh_Hans: 附加硬敏感正则（每行一条）
+      description:
+        en_US: 'Optional extra regexes for hard-sensitive deflection, case-insensitive. Invalid lines are skipped.'
+        zh_Hans: '可选的硬敏感附加正则，每行一条；非法正则会被跳过。'
+      default: ''
+      required: false
+    - name: output_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable leak guard (output)
+        zh_Hans: 开启输出侧泄露护栏
+      description:
+        en_US: 'Replace a reply if it leaks the system prompt, API keys, or refuses with internal instructions.'
+        zh_Hans: '如果回复泄露 system prompt / API Key / 内部指令，整条替换为安全话术。'
+      default: true
+      required: true
+    - name: output_guard_reply
+      type: string
+      label:
+        en_US: Leak guard reply
+        zh_Hans: 泄露拦截时的回复话术
+      description:
+        en_US: 'Replacement text when a reply is blocked by the leak guard.'
+        zh_Hans: '命中输出侧护栏时替换成的固定话术。'
+      default: '这个话题先聊到这吧。'
+      required: false
+    - name: extra_injection_patterns
+      type: text
+      label:
+        en_US: Extra injection regexes (one per line)
+        zh_Hans: 附加注入拦截正则（每行一条）
+      description:
+        en_US: 'Optional extra regexes for the input guard, case-insensitive. Invalid lines are skipped.'
+        zh_Hans: '可选的输入侧附加正则，每行一条、不区分大小写；非法正则会被跳过。'
+      default: ''
+      required: false
+    - name: extra_output_patterns
+      type: text
+      label:
+        en_US: Extra leak regexes (one per line)
+        zh_Hans: 附加泄露拦截正则（每行一条）
+      description:
+        en_US: 'Optional extra regexes for the output guard, case-insensitive. Invalid lines are skipped.'
+        zh_Hans: '可选的输出侧附加正则，每行一条、不区分大小写；非法正则会被跳过。'
+      default: ''
+      required: false
+  components:
+    EventListener:
+      fromDirs:
+        - path: components/event_listener/
+    Command:
+      fromDirs:
+        - path: components/commands/
+execution:
+  python:
+    path: main.py
+    attr: BigRobotGuardPlugin

@@ -1,0 +1,140 @@
+"""插件核心逻辑测试（通用模板版）。"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from langbot_plugin.api.entities.builtin.provider.message import Message
+
+from bigrobot_persona_core.character import load_all
+from bigrobot_persona_core import quality
+from main import BigRobotPersonaPlugin, PERSONA_END, PERSONA_MARKER, STATE_KEY
+
+DEFAULT_CFG = {
+    "inject_enabled": True,
+    "inject_mode": "append",
+    "default_persona": "demo",
+    "gate_mode": "rewrite",
+    "model_uuid": "model-uuid-1",
+    "rewrite_timeout_s": 30.0,
+    "persona_caps_items": "",
+}
+
+
+class FakeHost:
+    def __init__(self):
+        self.storage: dict[str, bytes] = {}
+        self.fail_storage = False
+        self.models = ["model-uuid-1"]
+        self.llm_replies: list[str] = []
+        self.llm_calls: list[dict] = []
+
+    def attach(self, plugin):
+        host = self
+
+        async def get_plugin_storage(key):
+            return host.storage.get(key)
+
+        async def set_plugin_storage(key, value):
+            if host.fail_storage:
+                raise RuntimeError("permission denied")
+            host.storage[key] = value
+
+        async def get_llm_models():
+            return host.models
+
+        async def invoke_llm(uuid, messages, **kw):
+            host.llm_calls.append({"uuid": uuid, "messages": messages, "kw": kw})
+            text = host.llm_replies.pop(0) if host.llm_replies else ""
+            return Message(role="assistant", content=text)
+
+        plugin.get_plugin_storage = get_plugin_storage
+        plugin.set_plugin_storage = set_plugin_storage
+        plugin.get_llm_models = get_llm_models
+        plugin.invoke_llm = invoke_llm
+
+
+def _make(cfg=None, host=None):
+    host = host or FakeHost()
+    plugin = BigRobotPersonaPlugin()
+    plugin._legacy_config = {**DEFAULT_CFG, **(cfg or {})}
+    plugin.sync_config()
+    host.attach(plugin)
+    return plugin, host
+
+
+def test_initial_cards_and_defaults():
+    plugin, _ = _make()
+    assert len(plugin.cards) == 16
+    assert plugin.global_persona_id() == "demo"
+    assert plugin.current_card().id == "demo"
+    assert plugin.gate_mode == "rewrite" and plugin.inject_mode == "append"
+
+
+def test_bad_config_falls_back_safely():
+    plugin, _ = _make({"inject_mode": "wat", "default_persona": "ghost",
+                       "gate_mode": "nonsense", "rewrite_timeout_s": 999,
+                       "persona_caps_items": "{bad json"})
+    plugin.sync_config()
+    assert plugin.inject_mode == "append" and plugin.default_persona == "demo"
+    assert plugin.gate_mode == "rewrite" and plugin.rewrite_timeout_s == 120.0
+    assert plugin.caps_items == {}
+
+
+def test_inject_append_replace_and_skip_duplicate():
+    plugin, _ = _make()
+    msgs = [Message(role="system", content="基础系统提示。"), Message(role="user", content="在吗")]
+    assert plugin.inject_into_messages(msgs, "group_1") is True
+    content = msgs[0].content
+    assert content.startswith("基础系统提示。") and PERSONA_MARKER in content and PERSONA_END in content
+    assert "你是「小满」。" in content
+    assert plugin.inject_into_messages(msgs, "group_1") is False
+    assert msgs[0].content.count(PERSONA_MARKER) == 1
+
+    plugin2, _ = _make({"inject_mode": "replace"})
+    msgs2 = [Message(role="system", content="旧提示"), Message(role="user", content="hi")]
+    assert plugin2.inject_into_messages(msgs2) is True
+    assert msgs2[0].content.startswith("你是「小满」。") and "旧提示" not in msgs2[0].content
+
+
+def test_global_and_chat_persona_switch_and_state_roundtrip():
+    plugin, host = _make()
+    plugin.set_global_persona("zero")
+    assert plugin.current_card().id == "zero"
+    plugin.set_chat_persona("group_1", "tech")
+    assert plugin.current_card("group_1").id == "tech"
+    asyncio.run(plugin.persist(force=True))
+    plugin2, host2 = _make(host=host)
+    asyncio.run(plugin2.ensure_ready())
+    assert plugin2.global_persona_id() == "zero"
+    assert plugin2.current_card("group_1").id == "tech"
+
+
+def test_gate_audit_keeps_original_and_rewrite_improves():
+    plugin, host = _make({"gate_mode": "audit"})
+    bad = "作为AI助手，很高兴为您服务。"
+    res = asyncio.run(plugin.gate_reply(bad, "在吗", "group_1"))
+    assert res["changed"] is False and res["text"] == bad
+
+    plugin2, host2 = _make({"gate_mode": "rewrite"})
+    host2.llm_replies = ["这题我熟，直接说重点。"]
+    res2 = asyncio.run(plugin2.gate_reply(bad, "在吗", "group_1"))
+    assert res2["changed"] is True and "AI" not in res2["text"]
+    assert plugin2.stats["rewritten"] == 1
+
+
+def test_gate_clean_reply_is_untouched():
+    plugin, _ = _make({"gate_mode": "rewrite"})
+    good = "这题我熟，先把报错贴全，我看看是哪一行。"
+    res = asyncio.run(plugin.gate_reply(good, "报错了", "group_1"))
+    assert res["changed"] is False and res["text"] == good
+
+
+def test_status_and_commands_formatting():
+    plugin, _ = _make()
+    st = plugin.status_text()
+    assert "角色人设与质量闸门" in st and "小满" in st and "demo" in st
+    lst = plugin.format_list()
+    assert "小满" in lst and "零" in lst
+    assert "小满" in plugin.format_persona("demo")
+    assert "体检结果" in plugin.check_text("作为AI助手，很高兴为您服务。")

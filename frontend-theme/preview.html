@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Signal Desk · 控制台主题模板</title>
+  <link rel="stylesheet" href="theme.css" />
+</head>
+<body>
+  <div class="sd-app">
+    <aside class="sd-side">
+      <div class="sd-brand">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#15181D"/>
+          <path d="M14 34C14 23.5 22.5 15 33 15" stroke="#EE5A2A" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M22 34C22 27.9 26.9 23 33 23" stroke="#EE5A2A" stroke-width="4.5" stroke-linecap="round"/>
+          <circle cx="42" cy="34" r="4.5" fill="#F2EEE6"/>
+          <path d="M26 46H45" stroke="#F2EEE6" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+        </svg>
+        <div><strong>DEMO CONSOLE</strong><span>SIGNAL DESK</span></div>
+      </div>
+      <div class="sd-nav-label">控制台</div>
+      <nav class="sd-nav">
+        <a class="active" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>运行总览</a>
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>任务与计划</a>
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-2v-6h4"/><path d="M4 12v5a2 2 0 0 0 2 2h2v-6H4"/></svg>消息渠道</a>
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M8 8h7M8 12h7"/></svg>知识库</a>
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3h6v4h4v6h-4v8H9v-8H5V7h4V3z"/></svg>扩展模块</a>
+      </nav>
+      <div class="sd-nav-label">系统</div>
+      <nav class="sd-nav">
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9A7 7 0 0 0 14 5.3L13.7 3h-3.4L10 5.3a7 7 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2.6 1.5l.3 2.3h3.4l.3-2.3a7 7 0 0 0 2.6-1.5l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>模型配置</a>
+        <a href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4v6c0 4.4-3.4 7.3-8 8-4.6-.7-8-3.6-8-8V7l8-4z"/></svg>访问密钥</a>
+      </nav>
+      <div class="sd-side-foot">TEMPLATE · v1.0</div>
+    </aside>
+
+    <div class="sd-main">
+      <header class="sd-top">
+        <div class="sd-crumb"><span>控制台</span><span>/</span><b>运行总览</b></div>
+        <div class="sd-top-meta">SIGNAL DESK / CONTROL ROOM</div>
+      </header>
+
+      <main class="sd-content">
+        <section class="sd-hero">
+          <div>
+            <div class="sd-eyebrow">LIVE OPERATIONS / 运行总览</div>
+            <h1>运行<em>态势</em>.</h1>
+            <p>把实时指标、调用流量与系统状态收进一块屏幕。</p>
+          </div>
+          <div class="sd-hero-side">
+            <div class="sd-date">DEMO DATA<br />STATIC PREVIEW</div>
+            <div class="sd-live"><span class="sd-dot"></span>LIVE</div>
+          </div>
+        </section>
+
+        <div class="sd-controls">
+          <button class="sd-btn">最近 7 天</button>
+          <button class="sd-btn">筛选</button>
+          <span class="sd-spacer"></span>
+          <button class="sd-btn">导出数据</button>
+          <button class="sd-btn primary">刷新数据</button>
+        </div>
+
+        <section class="sd-ledger" aria-label="运行指标示例">
+          <div class="sd-ledger-main">
+            <div>
+              <div class="sd-eyebrow">EXECUTIONS / 01</div>
+              <div class="sd-big">1,284</div>
+            </div>
+            <div class="sd-ledger-foot">
+              <div>自动任务 <b>312</b> · 对话处理 <b>972</b></div>
+              <div>演示数据 · 非真实统计</div>
+            </div>
+          </div>
+          <div class="sd-grid">
+            <div class="sd-row">
+              <div class="sd-cell">
+                <span class="sd-label">执行成功率</span>
+                <span class="sd-value">98.2%</span>
+                <span class="sd-bar"><i style="width:98.2%"></i></span>
+                <span class="sd-hint">1,248 / 1,270 次完成</span>
+              </div>
+              <div class="sd-cell">
+                <span class="sd-label">运行中</span>
+                <span class="sd-value">3</span>
+                <span class="sd-hint">排队 1 · 等待 0</span>
+              </div>
+              <div class="sd-cell">
+                <span class="sd-label">失败</span>
+                <span class="sd-value warn">4</span>
+                <span class="sd-hint">已忽略 2</span>
+              </div>
+              <div class="sd-cell">
+                <span class="sd-label">活跃会话</span>
+                <span class="sd-value">76</span>
+                <span class="sd-hint">ACTIVE SESSIONS</span>
+              </div>
+            </div>
+            <div class="sd-row two">
+              <div class="sd-cell">
+                <span class="sd-label">执行耗时</span>
+                <span class="sd-hint"><b>P50</b> <strong style="font-size:1.4rem;color:var(--sd-fg)">1.2 s</strong> &nbsp; <b>P95</b> <strong style="font-size:1.4rem;color:var(--sd-fg)">3.8 s</strong></span>
+                <span class="sd-hint">基于 1,105 次执行</span>
+              </div>
+              <div class="sd-cell">
+                <span class="sd-label">TOKEN 用量</span>
+                <span class="sd-value">842,100</span>
+                <span class="sd-hint">覆盖 1,032 / 1,284 次调用</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="sd-panels">
+          <section class="sd-panel">
+            <div class="sd-panel-head">
+              <div>
+                <div class="sd-eyebrow">TRAFFIC / 02</div>
+                <div class="sd-panel-title">流量概览</div>
+              </div>
+              <div class="sd-legend">
+                <span><i class="sd-key" style="background:#EE5A2A"></i>消息数 4,820</span>
+                <span><i class="sd-key" style="background:#2A8F7A"></i>模型调用 2,164</span>
+              </div>
+            </div>
+            <div class="sd-chart">
+              <svg viewBox="0 0 760 280" role="img" aria-label="演示流量曲线">
+                <defs>
+                  <linearGradient id="sdA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EE5A2A" stop-opacity=".26"/><stop offset="1" stop-color="#EE5A2A" stop-opacity="0"/></linearGradient>
+                  <linearGradient id="sdB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A8F7A" stop-opacity=".22"/><stop offset="1" stop-color="#2A8F7A" stop-opacity="0"/></linearGradient>
+                </defs>
+                <g stroke="var(--sd-border)" stroke-opacity=".65">
+                  <line x1="42" y1="24" x2="742" y2="24"/><line x1="42" y1="90" x2="742" y2="90"/><line x1="42" y1="156" x2="742" y2="156"/><line x1="42" y1="222" x2="742" y2="222"/>
+                </g>
+                <g fill="var(--sd-muted)" font-size="10" font-family="monospace">
+                  <text x="8" y="28">100</text><text x="14" y="94">75</text><text x="14" y="160">50</text><text x="14" y="226">25</text>
+                  <text x="46" y="264">D1</text><text x="170" y="264">D2</text><text x="294" y="264">D3</text><text x="418" y="264">D4</text><text x="542" y="264">D5</text><text x="666" y="264">D6</text>
+                </g>
+                <path d="M42 212 C78 205 92 196 122 188 S176 160 206 150 S258 165 292 138 S346 90 378 104 S430 142 462 118 S518 76 548 92 S600 120 636 84 S686 62 742 74 L742 238 L42 238 Z" fill="url(#sdA)"/>
+                <path d="M42 212 C78 205 92 196 122 188 S176 160 206 150 S258 165 292 138 S346 90 378 104 S430 142 462 118 S518 76 548 92 S600 120 636 84 S686 62 742 74" fill="none" stroke="#EE5A2A" stroke-width="2"/>
+                <path d="M42 222 C84 216 104 208 132 205 S186 186 214 178 S266 192 296 172 S350 132 380 145 S430 170 468 148 S520 116 552 128 S606 146 640 119 S690 100 742 108 L742 238 L42 238 Z" fill="url(#sdB)"/>
+                <path d="M42 222 C84 216 104 208 132 205 S186 186 214 178 S266 192 296 172 S350 132 380 145 S430 170 468 148 S520 116 552 128 S606 146 640 119 S690 100 742 108" fill="none" stroke="#2A8F7A" stroke-width="2"/>
+              </svg>
+            </div>
+          </section>
+
+          <section class="sd-panel">
+            <div class="sd-telemetry-head">
+              <div class="sd-eyebrow">SYSTEM / 运行环境</div>
+              <div class="sd-panel-title">系统状态</div>
+            </div>
+            <div class="sd-trow"><span class="sd-dot"></span><span>插件运行时</span><span class="sd-state">已连接</span></div>
+            <div class="sd-trow"><span class="sd-dot"></span><span>沙箱运行时</span><span class="sd-state">已连接</span></div>
+            <div class="sd-pulse" aria-hidden="true">
+              <i style="height:8px"></i><i style="height:15px"></i><i style="height:11px"></i><i style="height:22px"></i><i style="height:17px"></i><i style="height:26px"></i><i style="height:13px"></i><i style="height:20px"></i><i style="height:10px"></i><i style="height:24px"></i><i style="height:16px"></i><i style="height:9px"></i><i style="height:19px"></i><i style="height:12px"></i><i style="height:23px"></i><i style="height:14px"></i>
+            </div>
+            <div class="sd-panel-foot">AUTO PROBE · 30S</div>
+          </section>
+        </div>
+
+        <section class="sd-log">
+          <div class="sd-log-tabs"><span class="on">执行记录</span><span>模型调用</span><span>用量监控</span><span>错误日志</span></div>
+          <div class="sd-log-row"><span>10:42:08</span><b>示例任务 / 自动处理</b><span>演示消息内容 A</span><span class="sd-pill">已完成</span></div>
+          <div class="sd-log-row"><span>10:41:52</span><b>示例任务 / 对话处理</b><span>演示消息内容 B</span><span class="sd-pill">已完成</span></div>
+          <div class="sd-log-row"><span>10:41:30</span><b>示例任务 / 自动处理</b><span>演示消息内容 C</span><span class="sd-pill">已完成</span></div>
+        </section>
+
+        <div class="sd-foot"><span>SIGNAL DESK TEMPLATE</span><span>预览数据均为占位内容</span></div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

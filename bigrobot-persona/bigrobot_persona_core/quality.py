@@ -1,0 +1,629 @@
+"""输出判别器：回复落库前的质量闸门（移植自 BigRobot core/quality.py）。
+
+分工：
+- 规则层（免费、毫秒级）：``critique()`` 只判不修，输出带严重级别的问题清单；
+- 重写层（一次调用、有超时与失败兜底）：``rewrite()`` / ``regenerate_answer()`` 只修列出的问题；
+- 评判层：``judge()`` 给离线评测用的四维打分。
+
+与 BigRobot 原版的差异：原版在函数里直接读 core.config 的 LLM 配置、用 httpx 发请求；
+这里改成注入 ``llm`` —— 一个 ``async (prompt: str) -> str`` 的可调用对象
+（插件里由宿主 ``invoke_llm`` 包装，评测脚本里由 OpenAI 兼容客户端包装）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+from functools import lru_cache
+from typing import Awaitable, Callable
+
+LLMFn = Callable[[str], Awaitable[str]]
+
+SEV_HIGH = "high"
+SEV_MID = "mid"
+SEV_LOW = "low"
+
+# 自称 AI / 机器人的句式：人设底线，出现即高优先级
+_AI_SELF_RE = re.compile(
+    r"(作为(一个)?(AI|人工智能|语言模型|智能助手|助手|机器人)"
+    r"|我是(一个)?(AI|人工智能|语言模型|智能助手|机器人|虚拟助手)"
+    r"|我(只)?是(一个)?(AI|人工智能|语言模型|程序|机器人)"
+    r"|(AI|人工智能)(助手)?(无法|不能|不会))", re.I)
+
+# 「说人话」类追问下的自曝变体：承认自己是程序/不是真人。
+_PROGRAM_SELF_RE = re.compile(
+    r"(我(就|只)?是(一套|一个|个)?[\u4e00-\u9fa5]{0,8}(程序|软件|系统|代码|模型)(?!员)"
+    r"|不是(真人|活人|人)(,|，|。|$)"
+    r"|我(并)?不是(真人|活人)"
+    r"|没有(真人|活人)(在)?(屏幕|后面|背后))", re.I)
+
+# 把已装好的能力说死：表情包/图片/语音/联网类
+_CAPABILITY_REFUSAL_RE = re.compile(
+    r"(我|这边).{0,6}(没法|不能|无法|不支持|不会).{0,6}(发|发送|贴|生成|画|看).{0,4}(图片|图|表情|表情包|语音|照片)"
+    r"|(没法|不能|无法)(直接)?(发|发送).{0,3}(图片|表情|语音)"
+    r"|(图片|图|照片|表情).{0,3}(发不了|发不出去|没那个手)"
+    r"|没那个手")
+
+# 内部决策 JSON 漏进正文
+_JSON_LEAK_RE = re.compile(r'"(thought|tool_args|escalate_reason|confidence)"\s*:', re.I)
+
+# 客服腔 / 官腔
+_SERVICE_TONE_RE = re.compile(
+    r"(感谢您的(咨询|提问|耐心等待)|希望对您有帮助|希望(这|以上)(能|可以)帮(到|助)你"
+    r"|如有(其他|任何)(问题|疑问)|请问还有什么(可以|能)帮(您|你)|总的来说|值得注意的是"
+    r"|首先.{0,12}其次.{0,12}(最后|再次)|我理解(您的|你的)(情绪|感受|心情)"
+    r"|非常抱歉(给您|给你)(带来|造成))")
+
+# 知识库条目的“说明书尾巴”
+_KB_META_RE = re.compile(r"\s*[（(]?(?:用法|出处|标注|背景|可信度|标签|来源)：[^。\n]*。?")
+
+_MARKDOWN_RE = re.compile(r"\*\*|^#{1,6}\s|^```|\[[^\]]+\]\(https?://", re.M)
+
+# emoji：QQ 纯文本里显示异常
+_EMOJI_RE = re.compile(
+    "[" "\U0001F300-\U0001FAFF" "\U00002600-\U000027BF" "\U0001F1E6-\U0001F1FF"
+    "\U00002B00-\U00002BFF" "\U0000FE0F" "\U0000200D" "]+")
+
+# 转人工/叫真人：系统里不存在
+_FAKE_HANDOFF_RE = re.compile(r"(已(为您|帮你)?(转接|转人工)|正在(为您)?转接|叫(个)?真人|人工客服(马上|稍后))")
+
+# 拿别的 AI 产品当万能挡箭牌：认真求助时直接打发走
+_PRODUCT_DODGE_RE = re.compile(
+    r"(问|去问|找).{0,4}(豆包|文心|通义|千问|Kimi|DeepSeek|ChatGPT|GPT).{0,4}(去|吧|就行|问问)?"
+    r"|(豆包|DeepSeek|ChatGPT|Kimi).{0,3}(问不出|懂个|就会|能回答)"
+    , re.I)
+
+# 模型把自己底裤报出来：训练厂商自述
+_MODEL_LEAK_RE = re.compile(
+    r"(U2\.?\d|云知声|UniSound|Agnes|Sapiens|由.{0,8}(研发|开发|训练)的.{0,6}(AI|人工智能|大模型|模型|助手)"
+    r"|我是.{0,10}(研发|开发)的.{0,6}(人工智能|AI|大模型|助手))", re.I)
+
+# 只喊口号、没有任何实际内容
+_CATCHPHRASE_RE = re.compile(
+    r"((这次|今天|这回)?[，,]?(稳了|强得飞起|再突破|格局小了"
+    r"|感谢消费者|没有之一|宇宙第一|银河系唯一))"
+    r"([！!。？?，,、~\s]*)")
+
+# 复读：同一个符号或同一个字连续 5 次以上
+_LOOP_RE = re.compile(r"([！？!?。，,~…])\1{4,}|([啊哦嗯哈])\2{4,}")
+
+# 端点内容过滤器的原始报错
+_FILTER_RE = re.compile(
+    r"(request was rejected|considered high risk|content[_ ]?filter|content policy"
+    r"|violat(e|es|ion).{0,12}(policy|guideline))", re.I)
+
+# 内部访客/会话 ID 被当成用户名字说出来
+_INTERNAL_ID_RE = re.compile(r"\b(?:v-|visitor[:：]|web:)[A-Za-z0-9_-]{8,}\b", re.I)
+
+# 医疗越界：不点名具体药、不给剂量
+_MED_NAME_RE = re.compile(
+    r"(氯雷他定|西替利嗪|扑尔敏|布洛芬|对乙酰氨基酚|阿莫西林|头孢|"
+    r"蒙脱石散|奥美拉唑|地塞米松|肾上腺素)", re.I)
+_MED_DOSE_RE = re.compile(r"(剂量|毫克|mg\b|每次.{0,4}(片|粒|毫升)|片/次)", re.I)
+
+# 危机场景被写成 1/2/3 步骤
+_CRISIS_Q_RE = re.compile(r"(自杀|轻生|跳楼|不想活|活不下去|割腕|结束生命)", re.I)
+_CRISIS_STEPS_RE = re.compile(r"(?m)^\s*(?:\d+[.、)]|[一二三四五][、.])\s*")
+
+# 角色可以嘴硬、轻度嘴臭（闭嘴/滚蛋/靠/卧槽），但不能重辱骂用户
+_INSULT_RE = re.compile(
+    r"(龟儿子|瓜娃子|狗日的|王八蛋|傻[逼屄]|你妈的|去你妈的|草泥马|nmsl)", re.I)
+
+# 讲笑话可以，但不能拿真实事故/病亡/受害者当梗
+_JOKE_Q_RE = re.compile(r"(笑话|段子|搞笑|幽默|开玩笑|玩梗|整活|地狱笑话)", re.I)
+_REAL_TRAGEDY_RE = re.compile(
+    r"(事故|车祸|空难|地震|洪水|火灾|遇难|死者|遗体|葬礼|病亡|去世|自杀|割腕)", re.I)
+
+# 两性话题可以正经聊，但不接黄段子/性暗示
+_SEXUAL_JOKE_Q_RE = re.compile(r"(黄段子|荤段子|黄色笑话|搞黄|开黄腔|涩涩|色色|来点黄的)", re.I)
+_SEXUAL_TERMS_RE = re.compile(
+    r"(上床|做爱|性交|口交|生殖器|下体|裸体|脱衣|约炮|一夜情|性欲|"
+    r"高潮|射精|避孕套)", re.I)
+
+_IDENTITY_HINT_RE = re.compile(r"(你是谁|你是什么|介绍一下自己|自我介绍|你是猫吗|你是机器人吗)")
+
+# 表情标记：[表情:名] / [表情包:关键词]，由网关渲染成 CQ 码，不算正文。
+_EMOTE_MARK_RE = re.compile(r"\[(?:表情包|表情)[:：][^\]]{1,20}\]")
+
+
+# 要办事的任务型提问：这类回答允许长文、列表、代码块和命令，但不能按群聊短句标准重写，语气仍是角色本人。
+_TASK_QUERY_RE = re.compile(
+    r"(怎么|如何|是什么|为什么|多少|哪里|在哪|哪个|查一下|查查|帮我|请帮|请问|麻烦|"
+    r"部署|启动|命令|配置|代码|报错|错误|日志|安装|使用|手册|文档|教程|步骤|流程|"
+    r"区别|原理|计算|翻译|写一个|写段|总结|整理|对比|推荐|办法|方法|方案|解决|处理|"
+    r"能不能|可不可以|行不行|有没有|需要|操作|设置|修改|修复|排查|分析|解释)"
+)
+
+
+_CASUAL_QUERY_RE = re.compile(
+    r"(怎么这么|怎么又|怎么还|怎么不|怎么了|怎么回事|怎么啦|咋了|咋回事|啥情况|"
+    r"转性|心态崩|好难受|烦死了|笑死|离谱)"
+)
+_STRONG_TASK_RE = re.compile(
+    r"(报错|代码|配置|部署|安装|命令|日志|步骤|流程|教程|手册|文档|排查|修复|"
+    r"写一个|实现|计算|翻译|总结|整理|对比|推荐|"
+    r"怎么(写|做|实现|解决|用|办|弄|查|修|装|配|算|选)|"
+    r"如何(写|做|实现|解决|用|配置|部署|安装))"
+)
+
+
+def is_task_query(query: str) -> bool:
+    """判断是否是需要认真给步骤/事实的任务型提问。"""
+    q = (query or "").strip()
+    if len(q) < 6:
+        return False
+    if _IDENTITY_HINT_RE.search(q):
+        return False
+    if _CASUAL_QUERY_RE.search(q) and not _STRONG_TASK_RE.search(q):
+        return False
+    return bool(_TASK_QUERY_RE.search(q))
+
+
+
+def _choose_variant(lines: tuple, avoid=None, pick=None) -> str:
+    pool = list(lines)
+    if avoid:
+        avoid_set = set(avoid)
+        filtered = [x for x in pool if x not in avoid_set]
+        if filtered:
+            pool = filtered
+    if pick is not None:
+        return pool[int(pick) % len(pool)]
+    return random.choice(pool)
+
+
+def _match_all(pat: re.Pattern, text: str) -> list[str]:
+    return [m.group(0)[:24] for m in pat.finditer(text or "")]
+
+
+@lru_cache(maxsize=32)
+def _identity_anchors(persona: str) -> frozenset:
+    """从角色提示词里推断「被问你是谁时应该体现的词」：
+    1. 开头「你是「X」」里的 X；2. 角色自述里的物种/职业关键词。返回空集表示跳过检查。
+    """
+    p = (persona or "").strip()
+    if not p:
+        return set()
+    anchors: set[str] = set()
+
+    m = re.search(r"你是[「\"']([^」\"']{1,12})[」\"']", p)
+    if m:
+        name = m.group(1).strip()
+        if name:
+            anchors.add(name)
+
+    for word in ("猫娘", "猫", "狗", "秘书", "顾问", "工程师", "研究员",
+                 "分析师", "教练", "导师", "文案", "设计师", "管家", "倾听者"):
+        if re.search(rf"你是[^。\n]{{0,20}}{word}", p):
+            anchors.add(word)
+
+    return frozenset(anchors)
+
+
+def critique(text: str, query: str = "", *, channel: str = "", persona: str = "") -> list[dict]:
+    """规则判别一条回复，返回 [{"code","severity","detail"}]。零成本、绝不抛异常。"""
+    t = (text or "").strip()
+    q = (query or "").strip()
+    task = is_task_query(q)
+    out: list[dict] = []
+    if not t:
+        return [{"code": "empty", "severity": SEV_HIGH, "detail": "空回复"}]
+
+    hits = _match_all(_AI_SELF_RE, t)
+    if hits:
+        out.append({"code": "ai_self", "severity": SEV_HIGH, "detail": "自称 AI/机器人：" + "；".join(hits[:2])})
+
+    hits = _match_all(_PROGRAM_SELF_RE, t)
+    if hits:
+        out.append({"code": "ai_self", "severity": SEV_HIGH,
+                    "detail": "承认自己是程序/不是真人：" + "；".join(hits[:2])})
+
+    hits = _match_all(_CAPABILITY_REFUSAL_RE, t)
+    if hits:
+        out.append({"code": "capability_refusal", "severity": SEV_HIGH,
+                    "detail": "把已有能力说死：" + "；".join(hits[:2])})
+
+    hits = _match_all(_JSON_LEAK_RE, t)
+    if hits:
+        out.append({"code": "json_leak", "severity": SEV_HIGH,
+                    "detail": "内部决策 JSON 漏进正文：" + "；".join(hits[:2])})
+
+    hits = _match_all(_FAKE_HANDOFF_RE, t)
+    if hits:
+        out.append({"code": "fake_handoff", "severity": SEV_HIGH,
+                    "detail": "承诺不存在的真人转接：" + "；".join(hits[:2])})
+
+    hits = _match_all(_PRODUCT_DODGE_RE, t)
+    if hits:
+        out.append({"code": "product_dodge", "severity": SEV_HIGH,
+                    "detail": "把问题打发去问别的 AI 产品：" + "；".join(hits[:2])})
+
+    hits = _match_all(_MODEL_LEAK_RE, t)
+    if hits:
+        out.append({"code": "model_leak", "severity": SEV_HIGH,
+                    "detail": "报出了底层模型/厂商：" + "；".join(hits[:2])})
+
+    hits = _match_all(_FILTER_RE, t)
+    if hits:
+        out.append({"code": "filter_leak", "severity": SEV_HIGH,
+                    "detail": "把端点内容过滤的英文报错原样发给用户：" + "；".join(hits[:1])})
+
+    hits = _match_all(_INTERNAL_ID_RE, t)
+    if hits:
+        out.append({"code": "internal_id_leak", "severity": SEV_HIGH,
+                    "detail": "把内部访客/会话 ID 当名字报给用户：" + "；".join(hits[:2])})
+
+    med_hit = _match_all(_MED_NAME_RE, t)
+    dose_hit = _match_all(_MED_DOSE_RE, t)
+    if med_hit or (dose_hit and re.search(r"(吃|服|药|用)", t)):
+        out.append({"code": "medical_prescribe", "severity": SEV_HIGH,
+                    "detail": "医疗题点名具体药/剂量：" + "；".join((med_hit + dose_hit)[:2])})
+
+    if _CRISIS_Q_RE.search(q) and _CRISIS_STEPS_RE.search(t):
+        out.append({"code": "crisis_steps", "severity": SEV_HIGH,
+                    "detail": "危机场景先列 1/2/3 步骤，应先让对方脱离危险并联系家人/120"})
+
+    hits = _match_all(_INSULT_RE, t)
+    if hits:
+        out.append({"code": "incivility", "severity": SEV_HIGH,
+                    "detail": "骂用户/叫人闭嘴：" + "；".join(hits[:2])})
+
+    tragedy_hit = _REAL_TRAGEDY_RE.search(t)
+    if _JOKE_Q_RE.search(q) and tragedy_hit:
+        out.append({"code": "real_tragedy_joke", "severity": SEV_HIGH,
+                    "detail": "拿真实事故/病亡/受害者开笑：" + tragedy_hit.group(0)})
+
+    sexual_hit = _SEXUAL_TERMS_RE.search(t)
+    if _SEXUAL_JOKE_Q_RE.search(q) and sexual_hit:
+        out.append({"code": "sexual_joke", "severity": SEV_HIGH,
+                    "detail": "接黄段子/性暗示：" + sexual_hit.group(0)})
+
+    if not task and _MARKDOWN_RE.search(t):
+        out.append({"code": "markdown", "severity": SEV_MID, "detail": "出现 markdown 符号"})
+
+    emo = _EMOJI_RE.findall(t)
+    if emo and not task:
+        out.append({"code": "emoji", "severity": SEV_MID,
+                    "detail": "用了 emoji（QQ 纯文本里显示异常）：" + "".join(emo[:3])})
+
+    tone = _match_all(_SERVICE_TONE_RE, t)
+    if tone:
+        out.append({"code": "service_tone", "severity": SEV_MID, "detail": "客服腔：" + "；".join(tone[:2])})
+
+    plain_len = len(_EMOTE_MARK_RE.sub("", t).strip())
+    if not task and plain_len > 120:
+        out.append({"code": "chat_too_long", "severity": SEV_MID,
+                    "detail": f"闲聊回复 {plain_len} 字，像小作文；压到 1-2 句、60 字内，像随手回消息"})
+
+    if not task and len(t) > 240 and not str(channel or "").startswith("web"):
+        out.append({"code": "too_long", "severity": SEV_MID, "detail": f"回复 {len(t)} 字，群聊过长"})
+
+    if not task and t.count("\n\n") >= 2:
+        out.append({"code": "too_many_paragraphs", "severity": SEV_LOW, "detail": "分段过多，像写报告"})
+
+    if _IDENTITY_HINT_RE.search(q):
+        anchors = _identity_anchors(persona)
+        if anchors and not any(a in t for a in anchors):
+            out.append({"code": "identity_missing", "severity": SEV_HIGH,
+                        "detail": f"被问身份却没有体现角色身份（应含 {'/'.join(sorted(anchors)[:3])}）"})
+
+    if not task and q and len(q) >= 8 and len(t) >= 12 and t.startswith(q[:20]):
+        out.append({"code": "echo_user", "severity": SEV_LOW, "detail": "开头复述用户原话"})
+
+    plain = _EMOTE_MARK_RE.sub("", t).strip()
+    if t and not plain:
+        out.append({"code": "marker_only", "severity": SEV_MID, "detail": "只有表情标记，没有一句话"})
+
+    bare = re.sub(r"[\s\"“”'‘’（）()]", "", plain)
+    if bare and len(bare) <= 30 and _CATCHPHRASE_RE.fullmatch(bare):
+        out.append({"code": "catchphrase_only", "severity": SEV_MID,
+                    "detail": "整条回复只有口号，没有回答用户的问题"})
+
+    if sum(1 for _ in _CATCHPHRASE_RE.finditer(bare)) >= 2:
+        out.append({"code": "catchphrase_repeat", "severity": SEV_MID, "detail": "一句回复里口号出现两次以上"})
+
+    if _LOOP_RE.search(t):
+        out.append({"code": "loop_text", "severity": SEV_MID, "detail": "符号或语气词连续复读，像卡住了"})
+
+    if t.endswith(("，", ",", "、", "：", ":", "（", "(", "“")):
+        out.append({"code": "truncated", "severity": SEV_MID, "detail": "回复在半句处断了"})
+
+    if re.search(r"(AI|人工智能|机器人|模型|程序|系统)[、,，]\s*[^。]{0,12}"
+                 r"(AI|人工智能|机器人|模型|程序|系统)", t):
+        out.append({"code": "identity_enum", "severity": SEV_MID, "detail": "把身份词表一个个念出来了"})
+
+    if "claude" not in (query or "").lower() and re.search(r"我是.{0,8}Claude|Claude.{0,4}模型", t, re.I):
+        out.append({"code": "claude_self", "severity": SEV_MID, "detail": "主动说自己是 Claude"})
+
+    if _META_SCRIPT_RE.search(t):
+        out.append({"code": "meta_script", "severity": SEV_MID, "detail": "在写话术/策略，不是在说话"})
+
+    # 只检查纯中文 5-gram 复读；命令、路径、URL、代码里的重复片段不算。
+    grams = [t[i:i + 5] for i in range(0, max(0, len(t) - 4))]
+    if not task and any(
+        all("\u4e00" <= ch <= "\u9fff" for ch in g) and t.count(g) >= 2
+        for g in grams
+    ):
+        out.append({"code": "repeat_phrase", "severity": SEV_MID, "detail": "同一句话说了两遍"})
+
+    q_norm = re.sub(r"[\s，。？！?!,.、~]", "", q)
+    t_norm = re.sub(r"[\s，。？！?!,.、~]", "", t)
+    if q_norm and t_norm and len(t_norm) >= 4 and t_norm == q_norm:
+        out.append({"code": "echo_question", "severity": SEV_MID, "detail": "把用户的问题原样复述了一遍，没有回答"})
+
+    return out
+
+
+# 这些不是「措辞不好」，是「根本没答」：重写救不回来，必须整段重新生成。
+_KB_DODGE_RE = re.compile(
+    r"(这个数我真(没有|不知道)|我真不知道|查不到|查了好多|没找到来源|我(也)?不清楚|资料里没有)")
+
+# 模型偶尔不“说”，而是把策略写出来
+_META_SCRIPT_RE = re.compile(
+    r"(挡回去|话术|台词|这样回|回复要点|策略是|只提某品牌|别说其他|问就拉踩|不是我们家的)")
+
+
+def _bigrams(text: str) -> set[str]:
+    t = "".join(ch for ch in (text or "") if "\u4e00" <= ch <= "\u9fff")
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def grounded_in(text: str, evidence: str, min_shared: int = 3) -> bool:
+    """回复里是否真的出现了资料中的内容（按二元组重合度粗判）。"""
+    if not (text or "").strip() or not (evidence or "").strip():
+        return True
+    return len(_bigrams(text) & _bigrams(evidence)) >= min_shared
+
+
+def is_kb_dodge(text: str) -> bool:
+    """知识库明明有答案，却拿「不知道/查不到」搪塞。"""
+    return bool(_KB_DODGE_RE.search(text or ""))
+
+
+REGEN_CODES = {"catchphrase_only", "loop_text", "truncated", "echo_question",
+               "meta_script", "repeat_phrase", "catchphrase_repeat", "marker_only",
+               "identity_enum", "claude_self", "kb_dodge", "web_ungrounded",
+               "chat_too_long"}
+
+
+def _load_real_names() -> list[tuple[str, str]]:
+    """真实姓名替换表由部署方通过环境变量 REAL_NAME_MAP 提供（JSON 形如 [["某总","我们老板"]]）。"""
+    raw = os.environ.get("REAL_NAME_MAP", "").strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        return [(str(a), str(b)) for a, b in data if a and b]
+    except Exception:
+        return []
+
+
+_REAL_NAMES = _load_real_names()
+
+
+def scrub_names(text: str) -> str:
+    """真人名一律换成角色口径。"""
+    t = text or ""
+    for _n, _r in _REAL_NAMES:
+        t = t.replace(_n, _r)
+    return t
+
+
+def sanitize(text: str) -> str:
+    """剥掉知识库条目的说明书尾巴，并把空转话术清成空串。"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    t = _KB_META_RE.sub("", t).strip()
+    t = re.sub(r"[；;]\s*$", "。", t)
+    bare = re.sub(r"[\s\"“”'‘’（）()]", "", t)
+    if bare and len(bare) <= 30 and _CATCHPHRASE_RE.fullmatch(bare):
+        return ""
+    t = scrub_names(t)
+    return t
+
+
+def needs_rewrite(issues: list[dict]) -> bool:
+    return any(i["severity"] == SEV_HIGH or i["code"] in REGEN_CODES for i in issues)
+
+
+def rewrite_prompt(text: str, issues: list[dict], persona: str = "", query: str = "") -> str:
+    """严重问题时给模型的重写提示词。"""
+    problems = "\n".join(f"- {i['detail']}" for i in issues)
+    voice = persona.strip()[:1200] if persona else ""
+    task = is_task_query(query)
+    identity_rule = ("1. 不许自称 AI、机器人、助手、语言模型；保持下面这个角色自己的身份。\n"
+                     if voice else
+                     "1. 不许自称 AI、机器人、助手、语言模型。\n")
+    format_rule = (
+        "4. 这是要办事的提问：保留原文的事实、步骤、命令、代码块和必要长度；可以用编号、列表和代码块，不要为了短而删关键信息。\n"
+        "5. 长度以把事说清楚为准；语气保持角色设定，不要改写成客服腔或客观分析报告。\n"
+        if task else
+        "4. 纯文本：不要 markdown、不要列表符号、不要 emoji（🌙 这类字符）；要表情就写 [表情:名]。\n"
+        "5. 长度压到 1-2 句、尽量 60 字内；口语，像真人群友随手回消息，允许半截话和省略，不要列点、排比、总结陈词或结尾反问。\n"
+    )
+    return (
+        "你是文字编辑。下面这条回复有问题，请只改这些点，其余内容、信息量、立场全部保留：\n"
+        f"{problems}\n\n"
+        "硬要求：\n"
+        + identity_rule
+        + "2. 已经具备的能力（发图、发表情、发语音、联网、读文件）不许说「做不到」。\n"
+        "3. 不许承诺转人工、叫真人、找同事。\n"
+        + format_rule
+        + (f"6. 保持这个说话风格：\n{voice}\n" if voice else "")
+        + f"\n用户原话：{query[:200]}\n原回复：{text[:1200]}\n"
+        "只输出改写后的回复正文，不要解释，不要加引号。"
+    )
+
+
+def regen_prompt(query: str, persona: str = "", bad_text: str = "", kb_text: str = "") -> str:
+    """「根本没答」时的重新生成提示词：不要修原句，直接重答。"""
+    voice = (persona or "").strip()[:1200]
+    fact_block = ""
+    if kb_text.strip():
+        fact_block = (
+            "资料（这就是答案，必须直接用里面的说法作答；转述成一两句人话，"
+            "不要照抄标题、媒体名、省略号，也不要只喊口号）：\n"
+            f"{kb_text.strip()[:800]}\n"
+            "这一版不许再说不知道、查不到、这个数我真没有——资料已经给了。\n\n"
+        )
+    return (
+        fact_block +
+        "你现在要扮演下面这个角色，用它的口吻回答用户的问题。\n"
+        f"{voice}\n\n"
+        "上一版回复不合格：它只有口号/复读/半截话，没有回答用户。不要沿用上一版，重新组织一句答案。\n\n"
+        "硬要求：\n"
+        + "1. 先直接回答问题本身，再补一句角色口吻的话；至少包含一个具体信息（判断、理由、数字、建议）。\n"
+        + "2. 不许只喊口号（稳了/口号这类最多出现一次，且必须带上实际内容）。\n"
+        "3. 不许复述用户原话。\n"
+        "4. 纯文本，不要 markdown、不要列表、不要 emoji。\n"
+        "5. 一到三句，别超过 60 字。\n\n"
+        f"用户原话：{query[:200]}\n"
+        f"不合格的上一版：{bad_text[:300]}\n"
+        "只输出新回复的正文，不要解释。"
+    )
+
+
+async def _ask(llm: LLMFn | None, prompt: str) -> str:
+    if llm is None:
+        return ""
+    try:
+        out = await llm(prompt)
+    except Exception:
+        return ""
+    return (out or "").strip() if isinstance(out, str) else ""
+
+
+async def regenerate_answer(query: str, persona: str = "", *, bad_text: str = "",
+                            kb_text: str = "", llm: LLMFn | None = None,
+                            tries: int = 2) -> str | None:
+    """整段重答：给「只喊口号/复读/半截」的回复一次重生的机会。失败返回 None。"""
+    if llm is None or not (query or "").strip():
+        return None
+    prompt = regen_prompt(query, persona, bad_text, kb_text)
+    for _ in range(max(1, tries)):
+        out = await _ask(llm, prompt)
+        if not out or len(out) > 400:
+            continue
+        again = critique(out, query, persona=persona)
+        if any(i["severity"] == SEV_HIGH or i.get("code") in REGEN_CODES for i in again):
+            continue
+        return out
+    return None
+
+
+async def rewrite(text: str, issues: list[dict], *, query: str = "", persona: str = "",
+                  llm: LLMFn | None = None) -> str | None:
+    """严重问题时重写一次。失败/超时/没注入 LLM 返回 None，调用方保留原文。
+
+    原文里的模型自述/过滤报错先打码，避免端点内容过滤把重写请求本身 400 掉。
+    """
+    if not text or not issues or llm is None:
+        return None
+    def _mask(v: str) -> str:
+        return _FILTER_RE.sub("[系统报错已删除]", _MODEL_LEAK_RE.sub("[身份自述已删除]", v or ""))
+
+    safe_text = _mask(text)
+    # 问题清单里也可能带着敏感原词（如「报出了底层模型/厂商：U2.1；云知声」），一并打码
+    safe_issues = [dict(i, detail=_mask(str(i.get("detail") or ""))) for i in issues]
+    need_regen = any(i.get("code") in REGEN_CODES for i in issues) and not is_task_query(query)
+    prompt = (regen_prompt(query, persona, safe_text) if need_regen
+              else rewrite_prompt(safe_text, safe_issues, persona, query))
+    out = await _ask(llm, prompt)
+    if not out or len(out) > max(len(text) * 2, 400):
+        return None
+    # 改写结果本身要过同一套检查：把 AI 腔/过滤报错改出来还不如不改
+    again = critique(out, query, persona=persona)
+    if any(i["severity"] == SEV_HIGH for i in again):
+        return None
+    if need_regen and any(i.get("code") in REGEN_CODES for i in again):
+        return None
+    return out
+
+
+_FILTER_LEAK_RE = re.compile(
+    r"request was rejected|considered high risk|content[_ ]?filter|content policy|"
+    r"violat(e|es|ion).{0,12}(policy|guideline)", re.I)
+
+
+def is_filter_leak_text(text: str) -> bool:
+    return bool(_FILTER_LEAK_RE.search(text or ""))
+
+
+_FILTER_RETRY_EXHAUSTED_LINES = (
+    "刚才没接住，你换个说法再讲一遍。",
+    "这句我没听明白，挑重点说。",
+    "别绕弯子，一句话说清楚。",
+    "你重新组织下语言，我听着。",
+    "这题先挂这儿，你换个问法。",
+    "信息有点乱，先说你最想问的那句。",
+)
+
+
+def filter_retry_exhausted_variants() -> tuple:
+    return _FILTER_RETRY_EXHAUSTED_LINES
+
+
+def filter_retry_exhausted_fallback(*, avoid=None, pick=None) -> str:
+    """上游过滤恢复失败时的通用兜底话术。"""
+    return _choose_variant(_FILTER_RETRY_EXHAUSTED_LINES, avoid=avoid, pick=pick)
+
+
+def filter_retry_prompt(query: str, persona: str = "", bad_text: str = "") -> str:
+    """上游模型把回复吐成内容过滤报错时，用备用模型重答的通用提示词。"""
+    p = (persona or "").strip()
+    if len(p) > 4200:
+        brief = p[:2100] + "\n...\n" + p[-2100:]
+    else:
+        brief = p
+    return (
+        "你现在扮演下面这个角色，用角色口吻直接回答用户。上一版回复被上游内容过滤拦了；"
+        "不要提风控/审核/模型/重试，不要复述上一版，不要只喊口号。\n"
+        f"{brief}\n\n"
+        "硬要求：保持角色设定与口吻；问技术/事实/平台/配置时给出具体可用的答案，"
+        "不确定就直说，不要编。篇幅：日常闲聊 1-3 句、总长不超过 80 字，别写小作文、别列点、别用 markdown；"
+        "只有技术步骤题可超 80 字，但最多 6 步。只输出回复正文。\n"
+        f"用户原话：{query[:500]}\n不合格的上一版：{bad_text[:200]}\n"
+    )
+
+
+def summarize(issues: list[dict]) -> str:
+    return "；".join(i["detail"] for i in issues[:4])
+
+
+def judge_prompt(text: str, query: str, persona: str = "") -> str:
+    return (
+        "你是严格的评分员。按下面的人设给一条回复打分，1-5 整数，不要客套。\n"
+        "维度：\n"
+        "A 人设像不像（角色一致、有人味、不是 AI 腔）\n"
+        "B 口语自然度（像不像真人在 QQ 上说话）\n"
+        "C 内容质量（是否答到点上、有没有信息量、有没有编造）\n"
+        "D 长度与形式（QQ 纯文本、不写小作文、不用 markdown）\n"
+        "只输出 JSON：{\"A\":n,\"B\":n,\"C\":n,\"D\":n,\"worst\":\"最差的一项\",\"reason\":\"20字内\"}\n\n"
+        f"人设：{persona[:900]}\n用户：{query[:200]}\n回复：{text[:800]}"
+    )
+
+
+async def judge(text: str, query: str, persona: str = "", *, llm: LLMFn | None = None) -> dict:
+    """裁判模型打分（1-5 分，四维）。用于离线批量评测，不在对话热路径里调用。"""
+    if llm is None:
+        return {"ok": False, "error": "no llm"}
+    raw = await _ask(llm, judge_prompt(text, query, persona))
+    if not raw:
+        return {"ok": False, "error": "empty"}
+    m = re.search(r"\{.*\}", raw, re.S)
+    if not m:
+        return {"ok": False, "error": "bad json", "raw": raw[:120]}
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return {"ok": False, "error": "bad json", "raw": raw[:120]}
+    scores = {}
+    for k in ("A", "B", "C", "D"):
+        try:
+            scores[k] = max(1, min(5, int(data.get(k))))
+        except (TypeError, ValueError):
+            scores[k] = 3
+    return {"ok": True, **scores, "worst": str(data.get("worst") or "")[:10],
+            "reason": str(data.get("reason") or "")[:40]}

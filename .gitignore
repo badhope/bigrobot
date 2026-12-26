@@ -1,0 +1,40 @@
+# Runtime / secrets
+.env
+.env.*
+*.key
+.admin-password
+.admin-token
+.bigrobot-api-key
+.bot-uuid
+.bigrobot-kb-uuid
+.bigrobot-memory-kb-uuid
+.provider-uuid
+
+# Build / Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+*.lbpkg
+
+# Node
+node_modules/
+langbot-deploy/
+web/dist/
+tsconfig.tsbuildinfo
+
+# Runtime data
+data/
+temp/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Private overlays / OS
+private/
+.DS_Store
+.idea/
+.vscode/

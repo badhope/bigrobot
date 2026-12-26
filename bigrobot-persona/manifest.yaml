@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: badhope
+  name: bigrobot-persona
+  repository: https://github.com/badhope/bigrobot
+  version: 0.1.0
+  description:
+    en_US: 'Character cards, persona injection and an output quality gate: renders 16 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
+    zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 16 张卡，demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
+    zh_Hant: '通用角色卡與人設質量框架：把角色卡渲染成系統提示詞注入 Chat 管線（內建 16 張卡，demo 為中性示例）；回覆發出前按確定性規則體檢並疊加角色守衛，命中高危時可按設定呼叫宿主模型重寫或兩版擇優。'
+  label:
+    en_US: BigRobot Persona
+    zh_Hans: 角色人设与质量闸门（BigRobot）
+    zh_Hant: 角色人設與質量閘門（BigRobot）
+  icon: assets/icon.svg
+  compatibility:
+    langbot:
+      min: "4.12.0"
+spec:
+  permissions:
+    capabilities:
+      - storage.plugin
+      - models.read
+      - models.invoke
+    workspace_operations: []
+  config:
+    - name: inject_enabled
+      type: boolean
+      label:
+        en_US: Enable persona injection
+        zh_Hans: 开启角色人设注入
+      description:
+        en_US: 'Inject the current character card into the Chat system prompt (PromptPreProcessing). When off, persona switching and the quality gate still work.'
+        zh_Hans: '在 Chat 管线预处理时把当前角色卡注入 system 提示词；关闭后切换角色与质量闸门仍然可用。'
+      default: true
+      required: true
+    - name: inject_mode
+      type: string
+      label:
+        en_US: Injection mode (append / replace)
+        zh_Hans: 注入方式（append / replace）
+      description:
+        en_US: 'append: append the character card block to the last system message (insert one if none). replace: overwrite the last system message with the card render.'
+        zh_Hans: 'append：把角色卡块追加到最后一条 system 消息末尾（没有就插一条）；replace：用角色卡渲染稿替换最后一条 system 消息内容。'
+      default: append
+      required: false
+    - name: default_persona
+      type: string
+      label:
+        en_US: Default persona id
+        zh_Hans: 默认角色 id
+      description:
+        en_US: 'Character card id used until /persona use changes it. One of: demo, zero, secretary, minimal, presale, tech, analyst, researcher, socratic, study-coach, interview-coach, creative, copywriter, schedule, companion, warm.'
+        zh_Hans: '未用 /persona use 切换时使用的角色卡 id：demo、zero、secretary、minimal、presale、tech、analyst、researcher、socratic、study-coach、interview-coach、creative、copywriter、schedule、companion、warm。'
+      default: demo
+      required: false
+    - name: gate_mode
+      type: string
+      label:
+        en_US: Quality gate mode (off / audit / rewrite / ensemble)
+        zh_Hans: 质量闸门模式（off / audit / rewrite / ensemble）
+      description:
+        en_US: 'off: do nothing. audit: rule-check and count only, never touch the reply. rewrite: on high-severity or hollow replies, call the host LLM once to rewrite/regenerate and keep it only if the rule score improves. ensemble: run rewrite and regenerate in parallel and pick the best-scoring one (needs models.invoke).'
+        zh_Hans: 'off：关闭；audit：只体检记统计、不改回复；rewrite：命中高危/空转时调用宿主模型重写（或重答）一次，规则分更高才采用；ensemble：改写与重新生成两版并行，按规则分择优。rewrite/ensemble 需要 models.invoke 权限。'
+      default: rewrite
+      required: false
+    - name: model_uuid
+      type: string
+      label:
+        en_US: LLM model UUID for rewrite
+        zh_Hans: 重写使用的模型 UUID
+      description:
+        en_US: 'UUID of the LLM model used by rewrite/ensemble. Leave empty to use the first model returned by the host (requires models.read).'
+        zh_Hans: '重写/择优调用的 LLM 模型 UUID；留空时自动取宿主返回的第一个模型（需要 models.read 权限）。'
+      default: ''
+      required: false
+    - name: rewrite_timeout_s
+      type: float
+      label:
+        en_US: Rewrite timeout (seconds)
+        zh_Hans: 重写超时（秒）
+      description:
+        en_US: 'Timeout for one invoke_llm call (5-120). On timeout the original reply is kept.'
+        zh_Hans: '单次 invoke_llm 调用的超时时间（5-120 秒）；超时或失败时保留原回复。'
+      default: 30
+      required: false
+    - name: attach_images_enabled
+      type: boolean
+      label:
+        en_US: Attach inbound images to the model input
+        zh_Hans: 自动把群图片/引用图附给模型
+      description:
+        en_US: 'When a triggered message or its quote contains images, append the original image parts to the current user message so the multimodal model sees them directly. Off disables this without affecting persona injection.'
+        zh_Hans: '当触发消息或引用消息里带图片时，把原图直接附到当前用户消息的多模态内容里，主模型直接看图；关闭后不影响人设注入与其他能力。'
+      default: true
+      required: false
+    - name: attach_max_images
+      type: integer
+      label:
+        en_US: Max attached images per turn
+        zh_Hans: 每轮最多附带几张原图
+      description:
+        en_US: 'Maximum inbound/quote images attached per turn (0-4, default 2).'
+        zh_Hans: '单轮最多把几张当前/引用原图附给模型（0-4，默认 2）。'
+      default: 2
+      required: false
+    - name: persona_caps_items
+      type: text
+      label:
+        en_US: Persona capability boundaries (JSON, declarative)
+        zh_Hans: 角色能力边界（JSON，声明式）
+      description:
+        en_US: 'Optional JSON like {"tech":{"tools":{"mode":"allow","ids":["web_search"]}}}. Shown by /persona caps; LangBot currently has no hook to filter the tool list per persona, so this is declarative only.'
+        zh_Hans: '可选 JSON，如 {"tech":{"tools":{"mode":"allow","ids":["web_search"]}}}。用 /persona caps 查看；LangBot 当前没有按角色过滤工具列表的钩子，这里仅作声明与展示。'
+      default: ''
+      required: false
+  components:
+    EventListener:
+      fromDirs:
+        - path: components/event_listener/
+    Command:
+      fromDirs:
+        - path: components/commands/
+execution:
+  python:
+    path: main.py
+    attr: BigRobotPersonaPlugin

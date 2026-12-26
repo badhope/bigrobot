@@ -1,0 +1,61 @@
+# BigRobot
+
+面向 [LangBot](https://github.com/langbot-app/LangBot) 4.12+ 的 QQ/多平台群聊机器人插件模板与通用控制台主题。仓库只包含 7 个通用能力插件、16 张中性角色卡（默认示例角色 `demo` 小满）和一份通用控制台视觉模板，**不包含任何具体运营角色的私有内容、真实账号、群号、个人偏好或部署密钥**。
+
+> 具体角色（人设、话术库、立场策略、表情包素材等）属于部署侧私有内容：请放在自己的私有 overlay 或私有构建目录里，不要提交到本仓库及其历史。
+
+## 插件
+
+| 插件 | 目录 | 作用 |
+|---|---|---|
+| 角色人设与质量闸门 | `bigrobot-persona/` | 角色卡注入、识图、回复质量规则、角色守卫、可选 LLM 重写/重生成、评测 harness |
+| 群聊护栏 | `bigrobot-guard/` | 入口防刷/忙碌锁、提示词注入与敏感输入护栏、输出泄露拦截、拟人节流、循环护栏 |
+| 表情与梗图 | `bigrobot-emotes/` | QQ 表情渲染、可配置表情包库与 `[表情包:关键词]` 标记、拟人分段发送 |
+| 群友印象 | `bigrobot-relations/` | 认人/外号/备注记忆、最近群聊背景、按需拉取历史、长期记忆工具 |
+| 动作风控 | `bigrobot-actions/` | 动作风险分级、审批、哈希链审计、群名片同步（可选） |
+| 日常工具 | `bigrobot-tools/` | 当前时间、天气、计算、单位换算 |
+| 安全抓取 | `bigrobot-webguard/` | SSRF 防护下的网页/文本/PDF/Word 读取与搜索 |
+| 控制台主题模板 | `frontend-theme/` | 可复用的 Signal Desk 控制台视觉系统（亮/暗 token + 静态演示页），不含真实品牌与数据 |
+
+## 快速开始
+
+```bash
+# 每个插件目录下自行构建与测试
+cd bigrobot-persona && python -m pytest tests -q && lbp build
+cd ../bigrobot-guard && python -m pytest tests -q && lbp build
+# ... 其余插件同理
+
+# 在 LangBot 中安装对应 .lbpkg，按各插件 README 填配置
+```
+
+- 需要 LangBot 4.12+（插件依赖 `langbot_plugin` SDK）。
+- 默认示例角色 `demo`（小满）只用于演示框架；换成自己的角色时新增 `bigrobot_persona_core/data/characters/<id>.json` 并设置 `default_persona`。
+- 需要自定义策略/内容时，建议维护一份私有 overlay：在私有构建目录里覆盖角色卡或插件源码后打包，只把通用修复提交回本仓库。
+
+## 目录
+
+```
+bigrobot-persona/      角色卡 + 人设注入 + 输出质量闸门
+bigrobot-guard/        群聊护栏 / 防刷 / 注入与泄露防护
+bigrobot-emotes/       表情 / 梗图 / 分段发送
+bigrobot-relations/    群友印象 / 最近群聊背景 / 历史工具
+bigrobot-actions/      动作风控 / 审批 / 审计
+bigrobot-tools/        日常工具
+bigrobot-webguard/     安全抓取与搜索
+frontend-theme/        通用控制台主题模板（Signal Desk，占位数据）
+```
+
+## 安全与隐私约定
+
+- 公开仓库不包含真实 QQ 号、群号、手机号、邮箱、IP、API Key、Token、密码或具体群聊记录；示例与测试统一使用占位值。
+- 具体争议性角色内容、业务话术和真实部署配置只保存在本地私有目录或私有加密备份中，不进入公开仓库与提交历史。
+- 提交前自查：不要在角色卡、README、测试、截图或 commit message 中写入具体私有内容。
+
+## 控制台主题模板
+
+`frontend-theme/` 提供一套与业务无关的通用控制台视觉模板：`theme.css` 定义亮/暗双主题 token 与组件样式，`preview.html` 是可直接打开的占位数据演示页。使用 `sd-` 类名前缀，默认品牌为 `DEMO CONSOLE`，接入自己的界面时替换占位名称与数据即可。
+
+## 历史与刷新说明
+
+- 本仓库采用单提交干净历史，不保留旧项目、旧截图、旧构建包或旧分支历史。
+- 公开仓库只放可复用的方法、框架、插件与占位示例；具体角色、话术、运营数据与真实部署配置请放在私有 overlay 中。

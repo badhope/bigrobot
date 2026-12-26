@@ -1,0 +1,139 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: badhope
+  name: bigrobot-relations
+  repository: https://github.com/badhope/bigrobot
+  version: 0.0.6
+  description:
+    en_US: 'Peer impression memory for group chats: remembers member nicknames and the current speaker, gives each member a self-managed impression card and alias list, adds remember_peer and fetch_group_history (on-demand up to 100 messages) LLM tools, injects a compact peer-impression block plus up to 30 recent group-chat messages into the tail of the current user message (leaving the system prompt static for prompt caching), and adds a caller-name prefix so the bot can recognise and address people naturally.'
+    zh_Hans: '群友印象与认人记忆：自动记群昵称/群名/当前说话人；每个群友可用 /印象 管理自己的印象卡和外号；提供 remember_peer 工具让模型在用户明确要求时落库；提供 fetch_group_history 工具按需拉取当前群最近最多 100 条群聊消息；记录并注入最近 30 条群聊短背景；每轮把群友印象与最近群聊背景注入当前用户消息尾部（不改 system 提示，保 prompt cache），并加群友称呼前缀，让示例角色认得出人、接得上话。'
+    zh_Hant: '群友印象與認人記憶：自動記群暱稱/群名/當前說話人；每個群友可用 /印象 管理自己的印象卡和外號；提供 remember_peer 工具讓模型在用戶明確要求時落庫；提供 fetch_group_history 工具按需拉取當前群最近最多 100 條群聊訊息；記錄並注入最近 30 條群聊短背景；每輪把群友印象與最近群聊背景注入當前用戶訊息尾部（不改 system 提示，保 prompt cache），並加群友稱呼前綴，讓大嘴魚認得出人、接得上話。'
+  label:
+    en_US: BigRobot Relations
+    zh_Hans: 群友印象（BigRobot）
+    zh_Hant: 群友印象（BigRobot）
+  icon: assets/icon.svg
+  compatibility:
+    langbot:
+      min: "4.12.0"
+spec:
+  permissions:
+    capabilities:
+      - storage.plugin
+    workspace_operations: []
+  config:
+    - name: inject_enabled
+      type: boolean
+      label:
+        en_US: Enable peer-impression injection
+        zh_Hans: 开启群友印象注入
+      description:
+        en_US: 'Inject the peer-impression block and recent group-chat background into the tail of the current user message before each chat turn (system prompt stays untouched for prompt caching). When off, recording and /印象 commands still work.'
+        zh_Hans: '每轮把当前说话人/同群熟人印象与最近群聊背景注入当前用户消息尾部（不动 system 提示，保缓存）；关闭后认人与 /印象 命令仍可使用。'
+      default: true
+      required: true
+    - name: auto_learn_names
+      type: boolean
+      label:
+        en_US: Auto-remember group nicknames
+        zh_Hans: 自动记群昵称
+      description:
+        en_US: 'Remember member display names and group names from incoming events; recent group messages are kept only as a short rolling background buffer.'
+        zh_Hans: '从消息事件里记下群昵称、群名与当前说话人；群聊最近消息仅保留短摘要滚动背景供接话参考。'
+      default: true
+      required: true
+    - name: max_other_peers
+      type: integer
+      label:
+        en_US: Max other peers shown per turn
+        zh_Hans: 每轮最多展示几位同群熟人
+      description:
+        en_US: 'How many other members with notes/aliases are included in the injected block (0-12). Keep it small to save context.'
+        zh_Hans: '注入块里最多带几位同群有印象的熟人（0-12）；越小越省上下文。'
+      default: 6
+      required: false
+    - name: max_inject_chars
+      type: integer
+      label:
+        en_US: Max injected characters
+        zh_Hans: 注入块最大字数
+      description:
+        en_US: 'Hard cap for the injected peer-impression block (300-1800).'
+        zh_Hans: '群友印象注入块的硬上限（300-1800 字），超出截断。'
+      default: 900
+      required: false
+    - name: max_notes
+      type: integer
+      label:
+        en_US: Max notes per member
+        zh_Hans: 每人最多几条印象
+      description:
+        en_US: 'Maximum number of notes kept for one member (3-12).'
+        zh_Hans: '单个群友最多保留几条印象（3-12）。'
+      default: 12
+      required: false
+    - name: recent_context_enabled
+      type: boolean
+      label:
+        en_US: Enable recent group-chat background
+        zh_Hans: 开启最近群聊背景
+      description:
+        en_US: 'Record a short rolling buffer of recent human group messages and attach it to the tail of triggered replies as background context. Off keeps only peer impressions.'
+        zh_Hans: '记录最近人类群消息的短摘要滚动背景，触发回复时附到当前用户消息尾部供接话参考；关闭后只保留群友印象。'
+      default: true
+      required: false
+    - name: recent_context_max_messages
+      type: integer
+      label:
+        en_US: Recent group messages to include
+        zh_Hans: 最近群聊背景最多几条
+      description:
+        en_US: 'How many recent group messages to include in the background block (0-30, default 30).'
+        zh_Hans: '注入最近群聊背景时最多带几条（0-30，默认 30）。'
+      default: 30
+      required: false
+    - name: history_fetch_enabled
+      type: boolean
+      label:
+        en_US: Enable on-demand group history tool
+        zh_Hans: 开启按需拉取群聊记录
+      description:
+        en_US: 'Allow the model to call fetch_group_history to pull up to 100 recent group messages on demand via NapCat OneBot HTTP.'
+        zh_Hans: '允许模型在用户要求看前面消息时，通过 NapCat OneBot HTTP 按需拉取当前群最近最多 100 条群聊消息。'
+      default: true
+      required: false
+    - name: history_fetch_max_messages
+      type: integer
+      label:
+        en_US: Max messages per history fetch
+        zh_Hans: 每次按需拉取上限
+      description:
+        en_US: 'Hard cap for one fetch_group_history call (1-100, default 100).'
+        zh_Hans: '单次按需拉取群聊记录的最大条数（1-100，默认 100）。'
+      default: 100
+      required: false
+    - name: bot_qq_ids
+      type: string
+      label:
+        en_US: Bot QQ IDs (exclude from background)
+        zh_Hans: 机器人自己的 QQ 号（不记入背景）
+      description:
+        en_US: 'Comma-separated bot QQ IDs; messages from these accounts are never recorded into the recent background.'
+        zh_Hans: '机器人自己的 QQ 号，多个用逗号分隔；这些账号发的消息不记入最近群聊背景。'
+      default: "1000001"
+      required: false
+  components:
+    EventListener:
+      fromDirs:
+        - path: components/event_listener/
+    Command:
+      fromDirs:
+        - path: components/commands/
+    Tool:
+      fromDirs:
+        - path: components/tools/
+execution:
+  python:
+    path: main.py
+    attr: BigRobotRelationsPlugin
