@@ -1,0 +1,32 @@
+# Changelog
+
+BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，旧项目、旧截图、旧构建包与旧分支不保留。
+
+## 2026-12-27
+
+### 文档与视觉
+
+- README 重做：顶部 BigRobot logo、目录跳转、中英文切换、通用模板界面预览和品牌色说明。
+- 新增 `README.en.md`（English README）与 `docs/screenshots/`（占位模板截图，不含真实部署数据）。
+- README 结构改为功能总览、界面预览、快速开始、插件、主题模板、客户端、安全约定与文档入口。
+
+### 壳客户端 1.2.0
+
+- 桌面端：命名环境档案（最多 8 个，名称 + 地址）、配置导入导出、`/healthz` 连接诊断、离线恢复页、系统托盘、后台健康监控指数退避与通知、启动静默到托盘、下载通知、窗口状态保存、便携 exe 打包。
+- Android 端：最近地址、文件上传选择器、JS 原生对话框、DownloadManager 下载、`blob:` 导出、网络恢复自动重连、渲染进程崩溃重建、⋮ 分享/复制/关于菜单、自适应图标、自签名 APK 构建。
+- 测试：桌面端 9 项单测与 Electron 冒烟通过；Android `ShellUtilsTest` 31 项断言通过、APK v2/v3 验签通过。
+- 客户端仅加载远程控制台，不内置账号密码、机器人逻辑或业务数据；签名证书与真实部署配置不入库。
+
+### 插件与前端清理
+
+- `bigrobot-emotes`：移除旧版表情索引导入与不可发送的 `mface` 历史兼容分支，收藏库统一为可发送图片条目（状态 version 2，旧状态加载时自动丢弃非图片条目）；命令精简为 status / list / search / add / del / test / reload。
+- `bigrobot-guard`：移除旧网关 `[引用:id]` 文本回退解析，引用判定完全走 `reply_self` 布尔值；清理旧 SDK 类名回退与失效统计变量。
+- `bigrobot-persona`：能力边界只接受结构化 `{"mode","ids"}` 配置；移除未使用的末尾提醒插入死代码。
+- `bigrobot-actions` / `bigrobot-relations` / `bigrobot-tools` / `bigrobot-webguard`：清理未使用导入/变量、过时命名与防御性死分支，统一文件句柄关闭，更新抓取器 UA。
+- 控制台前端：启用 `noUnusedLocals` / `noUnusedParameters`，清理全部未使用 React 默认导入与死变量，移除旧品牌 logo 与未引用的脚手架静态资源。
+- 验证：7 个插件 ruff（F/E9/B）全过，pytest 369 项全过；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
+
+## 更早
+
+- 仓库按「公开模板仓 + 私有数据仓」拆分：公开仓只保留可复用插件、通用主题模板、通用客户端壳与中性示例；具体角色、话术、运营数据和真实部署配置转入私有 overlay。
+- 2026-12-24：确定 BigRobot 品牌、Signal Desk 主题与「团」字 logo。

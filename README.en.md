@@ -1,0 +1,124 @@
+<img src="brand/bigrobot-logo-256.png" width="88" height="88" alt="BigRobot logo" />
+
+# BigRobot
+
+**Signal Desk · QQ / multi-platform group-chat bot plugin templates and a reusable console theme**
+
+[简体中文](README.md) | English
+
+**Jump to:** [Preview](#preview) · [Plugins](#plugins) · [Quick start](#quick-start) · [Console theme template](#console-theme-template) · [Shell clients](#shell-clients) · [Brand and visual](#brand-and-visual) · [Security and privacy](#security-and-privacy) · [Project layout](#project-layout) · [Development and verification](#development-and-verification) · [Documentation](#documentation)
+
+BigRobot is a set of plugin templates and a generic console theme for QQ / multi-platform group-chat bots built on [LangBot](https://github.com/langbot-app/LangBot) 4.12+. The repository contains 7 generic plugins, 16 neutral persona cards (the default demo persona is `demo` / 小满) and one generic console visual template. It **does not contain any private content for a real operating persona, real accounts, group IDs, personal preferences or deployment secrets**.
+
+> Real personas (character cards, reply libraries, stance strategies, sticker assets, etc.) belong to the deployment side: keep them in your own private overlay or private build directory, and do not commit them to this repository or its history.
+
+## Preview
+
+The screenshots below come from the generic placeholder template in `frontend-theme/preview.html` (`DEMO CONSOLE` with demo data) and the generic connection page in `clients/desktop/setup.html`. They contain no real deployment URL, account, persona content or operational data.
+
+| Light theme | Dark theme |
+| --- | --- |
+| ![Signal Desk theme, light](docs/screenshots/theme-light.png) | ![Signal Desk theme, dark](docs/screenshots/theme-dark.png) |
+
+| Mobile layout | Desktop client connection page |
+| --- | --- |
+| ![Signal Desk mobile layout](docs/screenshots/theme-mobile.png) | ![BigRobot desktop client connection page](docs/screenshots/client-setup.png) |
+
+## Plugins
+
+| Plugin | Directory | Purpose |
+| --- | --- | --- |
+| Persona and quality gate | `bigrobot-persona/` | Persona card injection, image understanding, reply quality rules, persona guard, optional LLM rewrite/regenerate, evaluation harness |
+| Group guard | `bigrobot-guard/` | Ingress rate limit / busy lock, prompt-injection and sensitive-input guard, output leak blocking, human-like pacing, loop guard |
+| Emotes and memes | `bigrobot-emotes/` | QQ face rendering, configurable sticker library, `[表情包:关键词]` tag, human-like segmented sending |
+| Member impressions | `bigrobot-relations/` | Name / nickname / note memory, recent group context, on-demand history fetch, long-term memory tools |
+| Action risk control | `bigrobot-actions/` | Action risk tiers, approvals, hash-chained audit log, optional group card sync |
+| Daily tools | `bigrobot-tools/` | Time, weather, calculator, unit conversion |
+| Safe fetching | `bigrobot-webguard/` | SSRF-guarded web / text / PDF / Word fetching and search |
+| Console theme template | `frontend-theme/` | Reusable Signal Desk console visual system (light/dark tokens + static demo page), no real brand or data |
+
+See each plugin's `README.md` for configuration details.
+
+## Quick start
+
+```bash
+# Build and test inside each plugin directory
+cd bigrobot-persona && python -m pytest tests -q && lbp build
+cd ../bigrobot-guard && python -m pytest tests -q && lbp build
+# ... repeat for the other plugins
+
+# Install the resulting .lbpkg files in LangBot and follow each plugin README
+```
+
+- Requires LangBot 4.12+ (plugins depend on the `langbot_plugin` SDK).
+- The default demo persona `demo` (小满) only illustrates the framework. To add your own persona, create `bigrobot_persona_core/data/characters/<id>.json` and set `default_persona`.
+- For custom strategies or content, keep a private overlay: override persona cards or plugin sources in a private build directory and package there, committing only generic fixes back to this repository.
+
+## Console theme template
+
+`frontend-theme/` ships a business-agnostic console template: `theme.css` defines light/dark tokens and component styles, and `preview.html` is a static demo page with placeholder data. Classes use the `sd-` prefix and the default brand is `DEMO CONSOLE`; replace the placeholder names and data when integrating it into your own console. See [`frontend-theme/README.md`](frontend-theme/README.md).
+
+## Shell clients
+
+`clients/` provides two generic client shells decoupled from any deployment (v1.2.0):
+
+- **Desktop (`clients/desktop/`)**: Electron portable single EXE with named environment profiles, config import/export, `/healthz` diagnostics, offline recovery page, system tray, background health monitoring with exponential backoff and notifications, silent start to tray, download notifications, window state persistence and portable exe packaging.
+- **Android (`clients/android/`)**: zero-dependency native WebView shell with recent URLs, file chooser, native JS dialogs, DownloadManager and `blob:` export downloads, auto-reconnect when the network returns, renderer crash recovery, a ⋮ menu for share/copy/about, adaptive icon and self-signed APK build.
+- Both come with runnable unit tests. Clients only load the remote console and embed no account passwords, bot logic or business data; signing certificates and real deployment configs never enter the repository. Details: [`clients/README.md`](clients/README.md) (Chinese).
+
+## Brand and visual
+
+BigRobot's visual language is **Signal Desk**: ink (`#14171B`), warm paper (`#F2F0EA`), signal orange (`#EE5A2A`) and deep teal (`#2A8F7A`). Serif display headings, monospace labels, and a console that reads like a live signal desk. The logo is a geometric “团” mark inside a dark rounded square.
+
+- Logo files: [`brand/bigrobot-logo.png`](brand/bigrobot-logo.png) (512px), [`brand/bigrobot-logo-256.png`](brand/bigrobot-logo-256.png), [`brand/bigrobot-logo.svg`](brand/bigrobot-logo.svg), [`brand/bigrobot-logo.webp`](brand/bigrobot-logo.webp), [`brand/bigrobot-favicon.ico`](brand/bigrobot-favicon.ico)
+- Theme files: [`frontend-theme/theme.css`](frontend-theme/theme.css), [`frontend-theme/preview.html`](frontend-theme/preview.html)
+
+## Security and privacy
+
+- The public repo contains no real QQ numbers, group IDs, phone numbers, emails, IPs, API keys, tokens, passwords or group chat logs; examples and tests use placeholders only.
+- Private persona content, reply libraries and real deployment configuration stay in local private directories or encrypted private backups, never in public repos or commit history.
+- Before committing, check that character cards, READMEs, tests, screenshots and commit messages contain no private data.
+- The repository keeps a clean single-commit history with no old projects, old screenshots, old build packages or old branches. Full cleanup details are in [`CHANGELOG.md`](CHANGELOG.md) (Chinese).
+
+## Project layout
+
+```text
+bigrobot-persona/      persona cards + persona injection + output quality gate
+bigrobot-guard/        group guard / anti-spam / injection and leak protection
+bigrobot-emotes/       emotes / meme library / segmented sending
+bigrobot-relations/    member impressions / recent group context / history tools
+bigrobot-actions/      action risk control / approvals / audit log
+bigrobot-tools/        daily tools
+bigrobot-webguard/     safe fetching and search
+frontend-theme/        generic console theme template (Signal Desk, placeholder data)
+clients/               Windows desktop / Android shell clients (generic templates)
+brand/                 BigRobot logo sources and exports
+docs/screenshots/      generic template screenshots used in this README
+CHANGELOG.md           cleanup and change log
+README.en.md           English README
+```
+
+## Development and verification
+
+Latest local verification (2026-12-27):
+
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 369 tests pass.
+- Console frontend: `tsc --noEmit` passes; 341 unit tests pass; `npm run build` succeeds.
+- Desktop client: `node --test clients/desktop/test/lib.test.cjs` 9 tests pass; Electron smoke passes.
+- Android: `ShellUtilsTest` 31 JVM assertions pass; APK v2/v3 signature verification passes.
+
+## Changelog
+
+- **2026-12-27**: README gained a branded header, jump links, Chinese/English switch and generic template previews; added `README.en.md` and `docs/screenshots/`.
+- **2026-12-27**: Shell clients upgraded to v1.2.0 (named profiles, config import/export, health monitoring backoff, Android downloads and overflow menu, etc.).
+- **2026-12-27**: 7 plugins and the frontend dropped legacy compatibility and dead code; all checks pass.
+- Earlier notes and cleanup details are in [`CHANGELOG.md`](CHANGELOG.md) (Chinese).
+
+## Documentation
+
+- [README.md](README.md): Chinese README
+- [CHANGELOG.md](CHANGELOG.md): cleanup and change log (Chinese)
+- [frontend-theme/README.md](frontend-theme/README.md): console theme template notes (Chinese)
+- [clients/README.md](clients/README.md): desktop and Android shell clients (Chinese)
+- Plugin docs: [persona](bigrobot-persona/README.md) · [guard](bigrobot-guard/README.md) · [emotes](bigrobot-emotes/README.md) · [relations](bigrobot-relations/README.md) · [actions](bigrobot-actions/README.md) · [tools](bigrobot-tools/README.md) · [webguard](bigrobot-webguard/README.md)
+- Mirrors: [GitHub](https://github.com/badhope/bigrobot) · [Gitee](https://gitee.com/badhope/bigrobot) · [GitCode](https://gitcode.com/badhope/bigrobot)

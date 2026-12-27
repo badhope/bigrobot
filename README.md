@@ -1,13 +1,33 @@
+<img src="brand/bigrobot-logo-256.png" width="88" height="88" alt="BigRobot logo" />
+
 # BigRobot
 
-面向 [LangBot](https://github.com/langbot-app/LangBot) 4.12+ 的 QQ/多平台群聊机器人插件模板与通用控制台主题。仓库只包含 7 个通用能力插件、16 张中性角色卡（默认示例角色 `demo` 小满）和一份通用控制台视觉模板，**不包含任何具体运营角色的私有内容、真实账号、群号、个人偏好或部署密钥**。
+**Signal Desk · QQ / 多平台群聊机器人插件模板与通用控制台主题**
+
+[简体中文](README.md) | [English](README.en.md)
+
+**快速跳转：** [界面预览](#界面预览) · [插件](#插件) · [快速开始](#快速开始) · [控制台主题模板](#控制台主题模板) · [壳客户端](#壳客户端) · [品牌与视觉](#品牌与视觉) · [安全与隐私约定](#安全与隐私约定) · [目录结构](#目录结构) · [开发与验证](#开发与验证) · [文档](#文档)
+
+BigRobot 是面向 [LangBot](https://github.com/langbot-app/LangBot) 4.12+ 的 QQ/多平台群聊机器人插件模板与通用控制台主题。仓库只包含 7 个通用能力插件、16 张中性角色卡（默认示例角色 `demo` 小满）和一份通用控制台视觉模板，**不包含任何具体运营角色的私有内容、真实账号、群号、个人偏好或部署密钥**。
 
 > 具体角色（人设、话术库、立场策略、表情包素材等）属于部署侧私有内容：请放在自己的私有 overlay 或私有构建目录里，不要提交到本仓库及其历史。
+
+## 界面预览
+
+下面的截图来自 `frontend-theme/preview.html` 的通用占位模板（`DEMO CONSOLE` + 演示数据），以及 `clients/desktop/setup.html` 的通用连接页；不包含真实部署地址、账号、角色内容或业务数据。
+
+| 亮色主题 | 暗色主题 |
+| --- | --- |
+| ![Signal Desk 主题亮色](docs/screenshots/theme-light.png) | ![Signal Desk 主题暗色](docs/screenshots/theme-dark.png) |
+
+| 移动端布局 | 桌面客户端连接页 |
+| --- | --- |
+| ![Signal Desk 移动端](docs/screenshots/theme-mobile.png) | ![BigRobot 桌面客户端连接页](docs/screenshots/client-setup.png) |
 
 ## 插件
 
 | 插件 | 目录 | 作用 |
-|---|---|---|
+| --- | --- | --- |
 | 角色人设与质量闸门 | `bigrobot-persona/` | 角色卡注入、识图、回复质量规则、角色守卫、可选 LLM 重写/重生成、评测 harness |
 | 群聊护栏 | `bigrobot-guard/` | 入口防刷/忙碌锁、提示词注入与敏感输入护栏、输出泄露拦截、拟人节流、循环护栏 |
 | 表情与梗图 | `bigrobot-emotes/` | QQ 表情渲染、可配置表情包库与 `[表情包:关键词]` 标记、拟人分段发送 |
@@ -16,6 +36,8 @@
 | 日常工具 | `bigrobot-tools/` | 当前时间、天气、计算、单位换算 |
 | 安全抓取 | `bigrobot-webguard/` | SSRF 防护下的网页/文本/PDF/Word 读取与搜索 |
 | 控制台主题模板 | `frontend-theme/` | 可复用的 Signal Desk 控制台视觉系统（亮/暗 token + 静态演示页），不含真实品牌与数据 |
+
+各插件的详细配置见对应目录下的 `README.md`。
 
 ## 快速开始
 
@@ -32,9 +54,35 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 - 默认示例角色 `demo`（小满）只用于演示框架；换成自己的角色时新增 `bigrobot_persona_core/data/characters/<id>.json` 并设置 `default_persona`。
 - 需要自定义策略/内容时，建议维护一份私有 overlay：在私有构建目录里覆盖角色卡或插件源码后打包，只把通用修复提交回本仓库。
 
-## 目录
+## 控制台主题模板
 
-```
+`frontend-theme/` 提供一套与业务无关的通用控制台视觉模板：`theme.css` 定义亮/暗双主题 token 与组件样式，`preview.html` 是可直接打开的占位数据演示页。使用 `sd-` 类名前缀，默认品牌为 `DEMO CONSOLE`，接入自己的界面时替换占位名称与数据即可。说明见 [`frontend-theme/README.md`](frontend-theme/README.md)。
+
+## 壳客户端
+
+`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.0）：
+
+- **桌面端（`clients/desktop/`）**：Electron 单文件便携版，支持命名环境档案与配置导入导出、`/healthz` 连接诊断、离线恢复页、系统托盘、后台健康监控指数退避与通知、启动静默到托盘、下载通知、窗口状态保存与便携 exe 打包。
+- **Android 端（`clients/android/`）**：零依赖原生 WebView 壳，支持最近地址、文件上传选择器、JS 原生对话框、DownloadManager 与 `blob:` 导出下载、网络恢复自动重连、渲染进程崩溃重建、⋮ 分享/复制/关于菜单、自适应图标与自签名 APK 构建。
+- 两端均带可运行的单元测试。客户端只加载远程控制台，不内置账号密码、机器人逻辑或业务数据；签名证书与真实部署配置不入库。详细说明见 [`clients/README.md`](clients/README.md)。
+
+## 品牌与视觉
+
+BigRobot 的视觉基调是 **Signal Desk**：墨黑（`#14171B`）、暖纸（`#F2F0EA`）、信号橙（`#EE5A2A`）、深青（`#2A8F7A`）。标题用宋体，标签用等宽字体，界面像一张实时运行的信号台；logo 是深色圆角方块里的「团」字几何标记。
+
+- Logo 文件：[`brand/bigrobot-logo.png`](brand/bigrobot-logo.png)（512px）、[`brand/bigrobot-logo-256.png`](brand/bigrobot-logo-256.png)、[`brand/bigrobot-logo.svg`](brand/bigrobot-logo.svg)、[`brand/bigrobot-logo.webp`](brand/bigrobot-logo.webp)、[`brand/bigrobot-favicon.ico`](brand/bigrobot-favicon.ico)
+- 主题文件：[`frontend-theme/theme.css`](frontend-theme/theme.css)、[`frontend-theme/preview.html`](frontend-theme/preview.html)
+
+## 安全与隐私约定
+
+- 公开仓库不包含真实 QQ 号、群号、手机号、邮箱、IP、API Key、Token、密码或具体群聊记录；示例与测试统一使用占位值。
+- 具体争议性角色内容、业务话术和真实部署配置只保存在本地私有目录或私有加密备份中，不进入公开仓库与提交历史。
+- 提交前自查：不要在角色卡、README、测试、截图或 commit message 中写入具体私有内容。
+- 本项目为单提交干净历史，不保留旧项目、旧截图、旧构建包或旧分支历史；完整清理记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+## 目录结构
+
+```text
 bigrobot-persona/      角色卡 + 人设注入 + 输出质量闸门
 bigrobot-guard/        群聊护栏 / 防刷 / 注入与泄露防护
 bigrobot-emotes/       表情 / 梗图 / 分段发送
@@ -44,32 +92,33 @@ bigrobot-tools/        日常工具
 bigrobot-webguard/     安全抓取与搜索
 frontend-theme/        通用控制台主题模板（Signal Desk，占位数据）
 clients/               Windows 桌面端 / Android 壳客户端（通用模板）
+brand/                 BigRobot logo 源文件与导出图
+docs/screenshots/      README 中的通用模板截图
+CHANGELOG.md           清理与更新记录
+README.en.md           English README
 ```
 
-## 安全与隐私约定
+## 开发与验证
 
-- 公开仓库不包含真实 QQ 号、群号、手机号、邮箱、IP、API Key、Token、密码或具体群聊记录；示例与测试统一使用占位值。
-- 具体争议性角色内容、业务话术和真实部署配置只保存在本地私有目录或私有加密备份中，不进入公开仓库与提交历史。
-- 提交前自查：不要在角色卡、README、测试、截图或 commit message 中写入具体私有内容。
+最近一次本地验证（2026-12-27）：
 
-## 控制台主题模板
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 369 项通过。
+- 控制台前端：`tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
+- 桌面端：`node --test clients/desktop/test/lib.test.cjs` 9 项通过，Electron 冒烟通过。
+- Android：`ShellUtilsTest` 31 项 JVM 断言通过，APK v2/v3 验签通过。
 
-`frontend-theme/` 提供一套与业务无关的通用控制台视觉模板：`theme.css` 定义亮/暗双主题 token 与组件样式，`preview.html` 是可直接打开的占位数据演示页。使用 `sd-` 类名前缀，默认品牌为 `DEMO CONSOLE`，接入自己的界面时替换占位名称与数据即可。
+## 更新记录
 
-## 历史与刷新说明
+- **2026-12-27**：README 重做品牌头、目录跳转、中英文切换与通用模板界面预览；新增 `README.en.md` 与 `docs/screenshots/`。
+- **2026-12-27**：壳客户端升级到 v1.2.0（命名环境档案、配置导入导出、健康监控退避、Android 下载与溢出菜单等）。
+- **2026-12-27**：7 个插件与前端完成旧兼容和死代码清理，验证全部通过。
+- 更早的记录与清理细节见 [`CHANGELOG.md`](CHANGELOG.md)。
 
-- 本仓库采用单提交干净历史，不保留旧项目、旧截图、旧构建包或旧分支历史。
-- 公开仓库只放可复用的方法、框架、插件与占位示例；具体角色、话术、运营数据与真实部署配置请放在私有 overlay 中。
+## 文档
 
-## 本轮清理（2026-12-27）
-
-- `bigrobot-emotes`：移除旧版表情索引导入与不可发送的 `mface` 历史兼容分支，收藏库统一为可发送图片条目（状态 version 2，旧状态加载时自动丢弃非图片条目）；命令精简为 status / list / search / add / del / test / reload。
-- `bigrobot-guard`：移除旧网关 `[引用:id]` 文本回退解析，引用判定完全走 `reply_self` 布尔值；清理旧 SDK 类名回退与失效统计变量。
-- `bigrobot-persona`：能力边界只接受结构化 `{"mode","ids"}` 配置；移除未使用的末尾提醒插入死代码，pytest 与 ruff 全过。
-- `bigrobot-actions` / `bigrobot-relations` / `bigrobot-tools` / `bigrobot-webguard`：清理未使用导入/变量、过时命名与防御性死分支，统一文件句柄关闭，更新抓取器 UA。
-- 控制台前端：启用 `noUnusedLocals` / `noUnusedParameters`，清理全部未使用 React 默认导入与死变量，移除旧品牌 logo 与未引用的脚手架静态资源。
-- 验证：7 个插件 ruff（F/E9/B）全过，pytest 369 项全过；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
-
-## 壳客户端（2026-12-27）
-
-`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.0）：`desktop/` 是 Electron 桌面端，支持命名环境档案与配置导入导出、连接诊断、离线恢复页、系统托盘、后台健康监控指数退避与通知、启动静默到托盘、下载通知、窗口状态与便携 exe 打包；`android/` 是零依赖原生 WebView 壳，支持最近地址、文件上传选择器、JS 原生对话框、DownloadManager 与 blob 导出下载、网络恢复自动重连、渲染进程崩溃重建、⋮ 分享/复制/关于菜单、自适应图标与自签名 APK 构建；两端均带可运行的单元测试。客户端只加载远程控制台，不内置账号密码、机器人逻辑或业务数据；签名证书与真实部署配置不入库。
+- [README.en.md](README.en.md)：English README
+- [CHANGELOG.md](CHANGELOG.md)：清理与更新记录
+- [frontend-theme/README.md](frontend-theme/README.md)：控制台主题模板说明
+- [clients/README.md](clients/README.md)：桌面端与 Android 壳客户端说明
+- 插件文档：[persona](bigrobot-persona/README.md) · [guard](bigrobot-guard/README.md) · [emotes](bigrobot-emotes/README.md) · [relations](bigrobot-relations/README.md) · [actions](bigrobot-actions/README.md) · [tools](bigrobot-tools/README.md) · [webguard](bigrobot-webguard/README.md)
+- 仓库镜像：[GitHub](https://github.com/badhope/bigrobot) · [Gitee](https://gitee.com/badhope/bigrobot) · [GitCode](https://gitcode.com/badhope/bigrobot)
