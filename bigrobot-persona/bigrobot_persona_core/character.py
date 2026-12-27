@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
 CHARACTER_DIR = Path(__file__).resolve().parent / "data" / "characters"
+_SLOT_RE = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")
 
 # 渲染顺序固定：先"你是谁"，再"你的世界"，最后"你怎么说话"。
 _RENDER_ORDER = (
@@ -46,6 +48,7 @@ class CharacterCard:
     voice_samples: tuple[str, ...] = ()
     catchphrases: tuple[str, ...] = ()
     catchphrase_period: int = 0
+    slots: dict = field(default_factory=dict)
     temperature: float = 0.8
     version: int = 1
 
@@ -55,8 +58,9 @@ class CharacterCard:
 
     @cached_property
     def _rendered_text(self) -> str:
-        """渲染成系统提示词片段（缓存）：同一条回复里 audit/rewrite/filter_retry
-        会多次取人设文本，缓存后避免重复拼 4 万字，也保证同一张卡每次渲染逐字节一致。
+        """渲染成系统提示词片段（缓存，保留 {{slot}} 占位符）：同一条回复里
+        audit/rewrite/filter_retry 会多次取人设文本，缓存后避免重复拼 4 万字，
+        也保证同一张卡每次渲染逐字节一致。
         """
         parts: list[str] = []
 
@@ -121,9 +125,28 @@ class CharacterCard:
 
         return "\n\n".join(parts)
 
-    def render(self) -> str:
-        """返回渲染稿（带实例级缓存）；保持原方法签名。"""
-        return self._rendered_text
+    @staticmethod
+    def _fill_slots(text: str, slots: dict) -> str:
+        """把 {{name}} 替换成槽位值；未定义的占位符原样保留，方便私有卡排查。"""
+        if not slots:
+            return text
+        return _SLOT_RE.sub(lambda m: str(slots.get(m.group(1), m.group(0))), text)
+
+    @cached_property
+    def _rendered_default(self) -> str:
+        return self._fill_slots(self._rendered_text, self.slots)
+
+    def render(self, slot_overrides: dict | None = None) -> str:
+        """返回渲染稿；默认渲染带实例级缓存，传入 slot_overrides 时按卡级槽位覆盖。
+
+        slot_overrides 形如 {"preferred_symbol": "品牌甲"}，只覆盖当前卡；未传时使用
+        角色卡 JSON 里的 slots 默认值。模板仓库自带中性默认值，真实品牌/对象由
+        部署侧通过插件配置或私有 overlay 注入，不写回公开角色卡。
+        """
+        if not slot_overrides:
+            return self._rendered_default
+        merged = {**self.slots, **{str(k): str(v) for k, v in slot_overrides.items()}}
+        return self._fill_slots(self._rendered_text, merged)
 
     def as_dict(self) -> dict:
         return {
@@ -141,6 +164,7 @@ class CharacterCard:
             "voice_samples": list(self.voice_samples),
             "catchphrases": list(self.catchphrases),
             "catchphrase_period": self.catchphrase_period,
+            "slots": dict(self.slots),
             "temperature": self.temperature,
             "version": self.version,
         }
@@ -164,6 +188,8 @@ def load_card(path: Path) -> CharacterCard:
         voice_samples=tuple(data.get("voice_samples") or ()),
         catchphrases=tuple(data.get("catchphrases") or ()),
         catchphrase_period=int(data.get("catchphrase_period") or 0),
+        slots={str(k): str(v) for k, v in (data.get("slots") or {}).items()}
+        if isinstance(data.get("slots"), dict) else {},
         temperature=float(data.get("temperature") or 0.8),
         version=int(data.get("version") or 1),
     )

@@ -1,7 +1,7 @@
 """BigRobot Persona —— 从 BigRobot（badhope/bigrobot）移植的角色卡与人设质量插件。
 
 三件事（各自可关）：
-1. 角色卡注入：16 张角色卡（其中 demo 是通用模板示例）（data/characters/*.json）渲染成系统提示词，在
+1. 角色卡注入：21 张角色卡（其中 demo 是通用模板示例，5 张文学讽刺卡支持 {{slot}} 槽位）（data/characters/*.json）渲染成系统提示词，在
    PromptPreProcessing 时注入（追加或替换 system 消息）；支持全局切换与单会话覆盖。
 2. 输出质量闸门：NormalMessageResponded 时用确定性规则体检回复（自称 AI、客服腔、
    报模型名、markdown、emoji、超长、骂人、医疗越界、只喊口号、复读、半截话…），
@@ -115,6 +115,7 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.recent: deque = deque(maxlen=RECENT_MAX)
         self.last_user: dict[str, str] = {}
         self.caps_items: dict = {}
+        self.slot_overrides: dict[str, dict[str, str]] = {}
         self._state_loaded = False
         self._storage_failed = False
         self._dirty = False
@@ -148,12 +149,44 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.model_uuid = str(cfg.get("model_uuid") or "").strip()
         self.rewrite_timeout_s = min(120.0, max(5.0, _as_float(cfg.get("rewrite_timeout_s"), 30.0)))
         self.caps_items = self._parse_caps(cfg.get("persona_caps_items"))
+        self.slot_overrides = self._parse_slot_overrides(cfg.get("persona_slot_overrides"))
         self.attach_images_enabled = _as_bool(cfg.get("attach_images_enabled"), True)
         try:
             max_img = int(float(cfg.get("attach_max_images", 2)))
         except (TypeError, ValueError):
             max_img = 2
         self.attach_max_images = max(0, min(4, max_img))
+
+    @staticmethod
+    def _parse_slot_overrides(raw) -> dict[str, dict[str, str]]:
+        """解析 persona_slot_overrides：{"card_id": {"slot": "value"}}，非法内容忽略。"""
+        if isinstance(raw, dict):
+            data = raw
+        else:
+            text = str(raw or "").strip()
+            if not text:
+                return {}
+            try:
+                data = json.loads(text)
+            except ValueError:
+                logger.warning("bigrobot-persona: persona_slot_overrides 不是合法 JSON，已忽略")
+                return {}
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, dict[str, str]] = {}
+        for pid, mapping in data.items():
+            if not isinstance(pid, str) or not isinstance(mapping, dict):
+                continue
+            clean = {str(k): str(v) for k, v in mapping.items()
+                     if isinstance(k, str) and isinstance(v, (str, int, float))}
+            if clean:
+                out[pid.strip()] = clean
+        return out
+
+    def card_text(self, card: CharacterCard) -> str:
+        """渲染角色卡；若配置了 persona_slot_overrides 则按卡注入槽位值。"""
+        overrides = self.slot_overrides.get(card.id)
+        return card.render(overrides) if overrides else card.render()
 
     @staticmethod
     def _parse_caps(raw) -> dict:
@@ -264,7 +297,7 @@ class BigRobotPersonaPlugin(BasePlugin):
 
     def persona_block(self, card: CharacterCard) -> str:
         """完整静态人设块：整段放进同一条 system 消息，保持逐字节稳定，利于 prompt cache。"""
-        body = f"{PERSONA_MARKER}{card.name}（{card.id}）】\n{card.render()}"
+        body = f"{PERSONA_MARKER}{card.name}（{card.id}）】\n{self.card_text(card)}"
         return f"{body}\n{PERSONA_END}"
 
     def tail_reminder_block(self, card: CharacterCard) -> str:
@@ -293,7 +326,7 @@ class BigRobotPersonaPlugin(BasePlugin):
                 break
         changed = False
         if self.inject_mode == "replace":
-            rendered = card.render()
+            rendered = self.card_text(card)
             if target is None:
                 messages.insert(0, provider_message.Message(role="system", content=rendered))
             else:
@@ -457,7 +490,7 @@ class BigRobotPersonaPlugin(BasePlugin):
                     channel: str = "qq_group") -> tuple[list[dict], list]:
         """规则体检 + 角色守卫。返回 (issues, violations)。"""
         card = self.current_card(skey)
-        persona = card.render() if card else ""
+        persona = self.card_text(card) if card else ""
         issues = quality.critique(text, query, channel=channel, persona=persona)
         violations = []
         if card is not None:
@@ -469,7 +502,7 @@ class BigRobotPersonaPlugin(BasePlugin):
 
     def _score_with_guard(self, text: str, query: str, card: CharacterCard | None,
                           channel: str) -> float:
-        persona = card.render() if card else ""
+        persona = self.card_text(card) if card else ""
         score = ensemble.score_answer_with_persona(text, query, channel, persona)
         if card is not None:
             guard = check_reply(text, card, strict_voice=False)
@@ -568,7 +601,7 @@ class BigRobotPersonaPlugin(BasePlugin):
 
             if self.gate_mode == "rewrite":
                 rewritten = await quality.rewrite(original, issues, query=query,
-                                                  persona=card.render() if card else "", llm=llm)
+                                                  persona=self.card_text(card) if card else "", llm=llm)
                 if rewritten and rewritten != original:
                     score = self._score_with_guard(rewritten, query, card, channel)
                     if score > base_score:
@@ -579,8 +612,8 @@ class BigRobotPersonaPlugin(BasePlugin):
             else:  # ensemble：改写 + 重新生成 两版并行，按规则择优
                 rewritten, regenerated = await asyncio.gather(
                     quality.rewrite(original, issues, query=query,
-                                    persona=card.render() if card else "", llm=llm),
-                    quality.regenerate_answer(query, card.render() if card else "",
+                                    persona=self.card_text(card) if card else "", llm=llm),
+                    quality.regenerate_answer(query, self.card_text(card) if card else "",
                                               bad_text=original, llm=llm),
                 )
                 candidates = [("rewrite", rewritten), ("regen", regenerated)]
@@ -662,7 +695,7 @@ class BigRobotPersonaPlugin(BasePlugin):
         card = self.cards.get(pid)
         if card is None:
             return f"没有这个角色：{pid}。用 /persona list 查看可用 id。"
-        rendered = card.render()
+        rendered = self.card_text(card)
         lines = [
             f"角色卡：{card.name}（{card.id}）",
             f"一句话：{card.tagline or '—'}",

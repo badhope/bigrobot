@@ -6,6 +6,7 @@ from pathlib import Path
 
 from bigrobot_persona_core import personas
 from bigrobot_persona_core.character import (
+    CHARACTER_DIR,
     card_for_persona,
     load_all,
     load_card,
@@ -15,7 +16,7 @@ from bigrobot_persona_core.character import (
 
 def test_all_cards_load_and_render_base_sections():
     cards = load_all()
-    assert len(cards) == 16
+    assert len(cards) == 21
     assert {"demo", "zero", "tech", "analyst"} <= set(cards)
     for cid, card in cards.items():
         text = card.render()
@@ -62,10 +63,40 @@ def test_bad_card_files_are_skipped(tmp_path: Path):
 
 def test_personas_presets_and_default():
     presets = personas.all_presets()
-    assert len(presets) == 16
+    assert len(presets) == 21
     assert personas.default().id == "demo"
     assert personas.get("demo").name == "小满"
     assert personas.get("nope") is None
     pub = personas.list_public()
     assert pub["default_id"] == "demo"
     assert all(p["persona"].startswith("你是「") for p in pub["presets"])
+
+
+def test_literary_cards_use_neutral_slots_and_boundaries():
+    cards = load_all()
+    expected = {"ah-q", "kong-yiji", "don-quixote", "ochumelov", "belikov"}
+    assert expected <= set(cards)
+    for cid in expected:
+        card = cards[cid]
+        text = card.render()
+        assert "{{" not in text and "}}" not in text, cid
+        assert card.slots, cid
+        assert "不" in card.narrative.get("boundaries", ""), cid
+        # Public defaults must not contain real brands or deployment-specific names.
+        for bad in ("华为", "腾讯", "苹果", "小米", "美国", "中国"):
+            assert bad not in text, (cid, bad)
+    assert cards["ah-q"].render() is cards["ah-q"].render()
+
+
+def test_card_slot_overrides_are_per_render_and_not_cached_globally(tmp_path: Path):
+    raw = json.loads((CHARACTER_DIR / "ah-q.json").read_text(encoding="utf-8"))
+    raw["id"] = "ah-q-test"
+    raw["slots"]["preferred_symbol"] = "默认符号"
+    (tmp_path / "ah-q-test.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    card = load_card(tmp_path / "ah-q-test.json")
+    assert "默认符号" in card.render()
+    custom = card.render({"preferred_symbol": "私有品牌甲", "rival_symbol": "私有品牌乙"})
+    assert "私有品牌甲" in custom and "私有品牌乙" in custom
+    assert "私有品牌甲" not in card.render()
+    unknown = card.render({"preferred_symbol": "X", "not_a_slot": "ignored"})
+    assert "X" in unknown

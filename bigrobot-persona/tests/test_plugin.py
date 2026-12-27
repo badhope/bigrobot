@@ -1,6 +1,8 @@
 """插件核心逻辑测试（通用模板版）。"""
 from __future__ import annotations
 
+import json
+
 import asyncio
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
@@ -62,7 +64,7 @@ def _make(cfg=None, host=None):
 
 def test_initial_cards_and_defaults():
     plugin, _ = _make()
-    assert len(plugin.cards) == 16
+    assert len(plugin.cards) == 21
     assert plugin.global_persona_id() == "demo"
     assert plugin.current_card().id == "demo"
     assert plugin.gate_mode == "rewrite" and plugin.inject_mode == "append"
@@ -135,3 +137,16 @@ def test_status_and_commands_formatting():
     assert "小满" in lst and "零" in lst
     assert "小满" in plugin.format_persona("demo")
     assert "体检结果" in plugin.check_text("作为AI助手，很高兴为您服务。")
+
+
+def test_slot_overrides_from_config_and_fallback():
+    cfg = {"default_persona": "ah-q",
+           "persona_slot_overrides": json.dumps({"ah-q": {"preferred_symbol": "测试品牌甲",
+                                                           "rival_symbol": "测试品牌乙"}})}
+    plugin, _ = _make(cfg)
+    assert plugin.default_persona == "ah-q"
+    text = plugin.card_text(plugin.cards["ah-q"])
+    assert "测试品牌甲" in text and "测试品牌乙" in text
+    assert "{{" not in text
+    bad, _ = _make({"persona_slot_overrides": "{bad json"})
+    assert bad.slot_overrides == {}

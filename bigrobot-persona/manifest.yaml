@@ -4,11 +4,11 @@ metadata:
   author: badhope
   name: bigrobot-persona
   repository: https://github.com/badhope/bigrobot
-  version: 0.1.1
+  version: 0.1.2
   description:
-    en_US: 'Character cards, persona injection and an output quality gate: renders 16 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
-    zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 16 张卡，demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
-    zh_Hant: '通用角色卡與人設質量框架：把角色卡渲染成系統提示詞注入 Chat 管線（內建 16 張卡，demo 為中性示例）；回覆發出前按確定性規則體檢並疊加角色守衛，命中高危時可按設定呼叫宿主模型重寫或兩版擇優。'
+    en_US: 'Character cards, persona injection and an output quality gate: renders 21 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
+    zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 21 张卡（含 5 张经典文学讽刺占位角色，槽位可覆盖），demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
+    zh_Hant: '通用角色卡與人設質量框架：把角色卡渲染成系統提示詞注入 Chat 管線（內建 21 張卡，demo 為中性示例）；回覆發出前按確定性規則體檢並疊加角色守衛，命中高危時可按設定呼叫宿主模型重寫或兩版擇優。'
   label:
     en_US: BigRobot Persona
     zh_Hans: 角色人设与质量闸门（BigRobot）
@@ -51,9 +51,19 @@ spec:
         en_US: Default persona id
         zh_Hans: 默认角色 id
       description:
-        en_US: 'Character card id used until /persona use changes it. One of: demo, zero, secretary, minimal, presale, tech, analyst, researcher, socratic, study-coach, interview-coach, creative, copywriter, schedule, companion, warm.'
-        zh_Hans: '未用 /persona use 切换时使用的角色卡 id：demo、zero、secretary、minimal、presale、tech、analyst、researcher、socratic、study-coach、interview-coach、creative、copywriter、schedule、companion、warm。'
+        en_US: 'Character card id used until /persona use changes it. One of: demo, zero, secretary, minimal, presale, tech, analyst, researcher, socratic, study-coach, interview-coach, creative, copywriter, schedule, companion, warm, ah-q, kong-yiji, don-quixote, ochumelov, belikov.'
+        zh_Hans: '未用 /persona use 切换时使用的角色卡 id：demo、zero、secretary、minimal、presale、tech、analyst、researcher、socratic、study-coach、interview-coach、creative、copywriter、schedule、companion、warm、ah-q、kong-yiji、don-quixote、ochumelov、belikov。'
       default: demo
+      required: false
+    - name: persona_slot_overrides
+      type: text
+      label:
+        en_US: Persona slot overrides (JSON)
+        zh_Hans: 角色卡槽位覆盖（JSON）
+      description:
+        en_US: 'Optional JSON mapping card ids to slot values, e.g. {"ah-q":{"preferred_symbol":"brand-a","rival_symbol":"brand-b"}}. Replaces {{slot}} placeholders in the selected card without editing public card files; invalid JSON is ignored.'
+        zh_Hans: '可选 JSON，按角色卡覆盖 {{槽位}} 变量，例如 {"ah-q":{"preferred_symbol":"品牌甲","rival_symbol":"品牌乙"}}。只替换选中角色卡里的槽位，不改公开角色卡文件；非法 JSON 会被忽略。'
+      default: ''
       required: false
     - name: gate_mode
       type: string

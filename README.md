@@ -8,7 +8,7 @@
 
 **快速跳转：** [界面预览](#界面预览) · [插件](#插件) · [快速开始](#快速开始) · [控制台主题模板](#控制台主题模板) · [壳客户端](#壳客户端) · [品牌与视觉](#品牌与视觉) · [安全与隐私约定](#安全与隐私约定) · [目录结构](#目录结构) · [开发与验证](#开发与验证) · [文档](#文档)
 
-BigRobot 是一个面向群聊场景的开源 AI Agent 安全运行平台。它以 [LangBot](https://github.com/langbot-app/LangBot) 4.12+ 为底座，把插件化运行框架、群聊安全护栏、人设与记忆、风险动作审计、Signal Desk 控制台和 Windows / Android 客户端收在同一套体系里。公开仓库提供 7 个通用能力插件、16 张中性角色卡（默认示例角色 `demo` 小满）、通用控制台视觉模板和通用客户端壳，**不包含任何具体运营角色的私有内容、真实账号、群号、个人偏好或部署密钥**。
+BigRobot 是一个面向群聊场景的开源 AI Agent 安全运行平台。它以 [LangBot](https://github.com/langbot-app/LangBot) 4.12+ 为底座，把插件化运行框架、群聊安全护栏、人设与记忆、风险动作审计、Signal Desk 控制台和 Windows / Android 客户端收在同一套体系里。公开仓库提供 7 个通用能力插件、21 张中性角色卡（默认示例角色 `demo` 小满，另含 5 张经典文学讽刺占位角色）、通用控制台视觉模板和通用客户端壳，**不包含任何具体运营角色的私有内容、真实账号、群号、个人偏好或部署密钥**。
 
 > 具体角色（人设、话术库、立场策略、表情包素材等）属于部署侧私有内容：请放在自己的私有 overlay 或私有构建目录里，不要提交到本仓库及其历史。
 
@@ -51,6 +51,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 ```
 
 - 需要 LangBot 4.12+（插件依赖 `langbot_plugin` SDK）。
+- 内置角色卡 21 张，其中 5 张文学讽刺占位角色使用 `{{slot}}` 槽位模板（公开默认不含任何真实品牌、地区、国家或人物），部署时通过 `persona_slot_overrides` 或私有 overlay 替换槽位。
 - 默认示例角色 `demo`（小满）只用于演示框架；换成自己的角色时新增 `bigrobot_persona_core/data/characters/<id>.json` 并设置 `default_persona`。
 - 需要自定义策略/内容时，建议维护一份私有 overlay：在私有构建目录里覆盖角色卡或插件源码后打包，只把通用修复提交回本仓库。
 
@@ -102,7 +103,7 @@ README.en.md           English README
 
 最近一次本地验证（2026-12-27）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 369 项通过。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 372 项通过。
 - 控制台前端：`tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
 - 桌面端：`node --test clients/desktop/test/lib.test.cjs` 9 项通过，Electron 冒烟通过。
 - Android：`ShellUtilsTest` 31 项 JVM 断言通过，APK v2/v3 验签通过。

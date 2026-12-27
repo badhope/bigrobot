@@ -8,7 +8,7 @@
 
 **Jump to:** [Preview](#preview) · [Plugins](#plugins) · [Quick start](#quick-start) · [Console theme template](#console-theme-template) · [Shell clients](#shell-clients) · [Brand and visual](#brand-and-visual) · [Security and privacy](#security-and-privacy) · [Project layout](#project-layout) · [Development and verification](#development-and-verification) · [Documentation](#documentation)
 
-BigRobot is an open-source AI Agent operations and safety platform for group chats. Built on [LangBot](https://github.com/langbot-app/LangBot) 4.12+, it brings a plugin runtime, group safety guardrails, persona and memory, risk-tiered action auditing, the Signal Desk console and Windows / Android clients into one system. The public repository ships 7 generic plugins, 16 neutral persona cards (the default demo persona is `demo` / 小满), the generic console visual template and the generic client shells. It **does not contain any private content for a real operating persona, real accounts, group IDs, personal preferences or deployment secrets**.
+BigRobot is an open-source AI Agent operations and safety platform for group chats. Built on [LangBot](https://github.com/langbot-app/LangBot) 4.12+, it brings a plugin runtime, group safety guardrails, persona and memory, risk-tiered action auditing, the Signal Desk console and Windows / Android clients into one system. The public repository ships 7 generic plugins, 21 neutral persona cards (the default demo persona is `demo` / 小满, plus 5 classic-literary satire placeholder cards), the generic console visual template and the generic client shells. It **does not contain any private content for a real operating persona, real accounts, group IDs, personal preferences or deployment secrets**.
 
 > Real personas (character cards, reply libraries, stance strategies, sticker assets, etc.) belong to the deployment side: keep them in your own private overlay or private build directory, and do not commit them to this repository or its history.
 
@@ -51,6 +51,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 ```
 
 - Requires LangBot 4.12+ (plugins depend on the `langbot_plugin` SDK).
+- The plugin ships 21 built-in persona cards; the 5 literary satire cards use `{{slot}}` placeholders with neutral public defaults (no real brands, regions, countries or people). Override slots per card via `persona_slot_overrides` or a private overlay.
 - The default demo persona `demo` (小满) only illustrates the framework. To add your own persona, create `bigrobot_persona_core/data/characters/<id>.json` and set `default_persona`.
 - For custom strategies or content, keep a private overlay: override persona cards or plugin sources in a private build directory and package there, committing only generic fixes back to this repository.
 
@@ -102,7 +103,7 @@ README.en.md           English README
 
 Latest local verification (2026-12-27):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 369 tests pass.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 372 tests pass.
 - Console frontend: `tsc --noEmit` passes; 341 unit tests pass; `npm run build` succeeds.
 - Desktop client: `node --test clients/desktop/test/lib.test.cjs` 9 tests pass; Electron smoke passes.
 - Android: `ShellUtilsTest` 31 JVM assertions pass; APK v2/v3 signature verification passes.

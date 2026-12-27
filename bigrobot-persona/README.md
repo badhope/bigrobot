@@ -6,7 +6,7 @@ BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用�
 
 ## 功能
 
-1. **角色卡注入**：16 张内置角色卡渲染为静态系统提示词；支持全局切换与单会话覆盖。
+1. **角色卡注入**：21 张内置角色卡渲染为系统提示词（支持 `{{slot}}` 槽位与 `persona_slot_overrides` 覆盖）；支持全局切换与单会话覆盖。
 2. **输出质量闸门**：确定性规则体检 + 角色守卫；支持 `off` / `audit` / `rewrite` / `ensemble` 四种模式；仅在改写结果分数确实更高时采用。
 3. **识图**：当前消息或引用消息里的原图会直接附到本轮 user 多模态内容，最多 4 张（可配置）。
 4. **角色能力边界声明**：`/persona caps` 查看声明式 tools/skills/mcp/extensions 白名单（仅校验与展示，实际工具开关仍由 LangBot 控制）。
@@ -18,7 +18,7 @@ BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用�
 lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 ```
 
-插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
+插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
 
 权限：`storage.plugin`、`models.read`、`models.invoke`。
 
@@ -26,9 +26,31 @@ lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 
 `data/characters/<id>.json` 是唯一事实源。渲染顺序：`你是「名字」。tagline` →【设定事实】→【身份】【来历】【所处的世界】【外形】【性格】【习惯与癖好】【关系】【说话方式】【小动作与口癖】【分寸与红线】→【经历年表】→【专业底稿】→【场景反应手册】→【参考语气】→【不许做的事】→【资料没有的事】。
 
-字段：`id`、`name`、`tagline`、`fields`、`narrative`、`lore`、`knowledge`、`playbook`、`taboos`、`voice_samples`、`catchphrases`、`temperature`、`version`、`unknown_policy`。
+字段：`id`、`name`、`tagline`、`fields`、`narrative`、`lore`、`knowledge`、`playbook`、`taboos`、`voice_samples`、`catchphrases`、`slots`、`temperature`、`version`、`unknown_policy`。
 
-内置 16 张卡：`demo` 小满（默认，中性示例）、`zero` 零、`secretary` 白、`minimal` 剪、`presale` 岚、`tech` 椋、`analyst` 数、`researcher` 砚、`socratic` 问、`study-coach` 岸、`interview-coach` 影、`creative` 栗、`copywriter` 棠、`schedule` 时、`companion` 澜、`warm` 满。
+内置 21 张卡：`demo` 小满（默认，中性示例）、`zero` 零、`secretary` 白、`minimal` 剪、`presale` 岚、`tech` 椋、`analyst` 数、`researcher` 砚、`socratic` 问、`study-coach` 岸、`interview-coach` 影、`creative` 栗、`copywriter` 棠、`schedule` 时、`companion` 澜、`warm` 满，以及 5 张经典文学讽刺占位角色：`ah-q` 阿Q、`kong-yiji` 孔乙己、`don-quixote` 堂吉诃德、`ochumelov` 奥楚蔑洛夫、`belikov` 别里科夫。
+
+### 文学讽刺角色与槽位模板
+
+`ah-q`、`kong-yiji`、`don-quixote`、`ochumelov`、`belikov` 是 5 张经典文学讽刺占位角色，用来演示“性格缺点”类的文学角色卡写法：精神胜利法、死鸭子嘴硬、宏大叙事、见风使舵、套中人式保守。它们只作为**喜剧化文学讽刺**，卡内写明了不攻击真实个人/群体、不带脏字、不造谣、不碰现实敏感议题、不绕平台审核等红线。
+
+每张卡可以用 `slots` 定义模板变量，正文里用 `{{slot_name}}` 引用；公开仓库只提供中性默认值（如 `咱们这边`、`对面那边`、`读书人`），**不写任何真实品牌、地区、国家、机构或人物**。部署时可以在私有 overlay 改角色卡的 `slots`，或者在插件配置里用 `persona_slot_overrides` 覆盖，不需要改代码：
+
+```json
+{
+  "ah-q": {
+    "preferred_symbol": "品牌甲",
+    "rival_symbol": "品牌乙",
+    "self_label": "内行",
+    "rival_label": "外行"
+  }
+}
+```
+
+- 槽位覆盖按角色卡生效，只影响所选卡的 `{{slot}}` 渲染，不会改公开文件，也不影响其他卡。
+- 未传覆盖时使用卡里的中性默认值；非法 JSON 会被忽略并回退到默认值。
+- 具体品牌、阵营、立场等只在部署侧私有配置里填；不要把它们写回公开角色卡或提交记录。
+- 这些角色可以嘴硬、转移话题、自嘲式双标，但不能对真实的人无理由攻击、扣帽子或进行群体羞辱。需要更激烈的群聊话术时，请在自己的私有角色卡里扩展并自行承担审核责任。
 
 ### 换成自己的角色/内容
 

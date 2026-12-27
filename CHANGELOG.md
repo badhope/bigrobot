@@ -4,6 +4,14 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-27
 
+### bigrobot-persona 0.1.2
+
+- 新增 5 张经典文学讽刺占位角色：`ah-q` 阿Q、`kong-yiji` 孔乙己、`don-quixote` 堂吉诃德、`ochumelov` 奥楚蔑洛夫、`belikov` 别里科夫。只作喜剧化文学讽刺，卡内写入不攻击真实个人/群体、不带脏字、不造谣、不碰现实敏感议题、不绕平台审核等红线。
+- 角色卡支持 `slots` 与 `{{slot}}` 占位符，公开默认值全为中性词（如“咱们这边/对面那边/读书人”），不含真实品牌、地区、国家、机构或人物。
+- 新增 `persona_slot_overrides` 插件配置，可按 `card_id -> {slot: value}` 覆盖槽位，不改公开卡文件；非法 JSON 自动忽略并回退默认值。
+- 修复 `.gitignore` 中未锚定的 `data/` 误忽略 `bigrobot_persona_core/data/characters/` 的问题（改为仅忽略根目录 `/data/`），全部 21 张角色卡随仓库分发。
+- README 与 manifest 说明同步更新；测试补充文学角色渲染、槽位覆盖与配置回退；bigrobot-persona 74 项通过，7 个插件共 372 项通过。
+
 ### 文档与视觉
 
 - 项目定位统一为：**面向群聊场景的开源 AI Agent 安全运行平台**（Signal Desk）。
@@ -26,7 +34,7 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 - `bigrobot-persona`：能力边界只接受结构化 `{"mode","ids"}` 配置；移除未使用的末尾提醒插入死代码。
 - `bigrobot-actions` / `bigrobot-relations` / `bigrobot-tools` / `bigrobot-webguard`：清理未使用导入/变量、过时命名与防御性死分支，统一文件句柄关闭，更新抓取器 UA。
 - 控制台前端：启用 `noUnusedLocals` / `noUnusedParameters`，清理全部未使用 React 默认导入与死变量，移除旧品牌 logo 与未引用的脚手架静态资源。
-- 验证：7 个插件 ruff（F/E9/B）全过，pytest 369 项全过；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
+- 验证：7 个插件 ruff（F/E9/B）全过，pytest 372 项全过（其中 bigrobot-persona 74 项）；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
 
 ## 更早
 
