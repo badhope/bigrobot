@@ -2,13 +2,13 @@
 
 # BigRobot
 
-**Signal Desk · QQ / multi-platform group-chat bot plugin templates and a reusable console theme**
+**Signal Desk · An open-source AI Agent operations and safety platform for group chats**
 
 [简体中文](README.md) | English
 
 **Jump to:** [Preview](#preview) · [Plugins](#plugins) · [Quick start](#quick-start) · [Console theme template](#console-theme-template) · [Shell clients](#shell-clients) · [Brand and visual](#brand-and-visual) · [Security and privacy](#security-and-privacy) · [Project layout](#project-layout) · [Development and verification](#development-and-verification) · [Documentation](#documentation)
 
-BigRobot is a set of plugin templates and a generic console theme for QQ / multi-platform group-chat bots built on [LangBot](https://github.com/langbot-app/LangBot) 4.12+. The repository contains 7 generic plugins, 16 neutral persona cards (the default demo persona is `demo` / 小满) and one generic console visual template. It **does not contain any private content for a real operating persona, real accounts, group IDs, personal preferences or deployment secrets**.
+BigRobot is an open-source AI Agent operations and safety platform for group chats. Built on [LangBot](https://github.com/langbot-app/LangBot) 4.12+, it brings a plugin runtime, group safety guardrails, persona and memory, risk-tiered action auditing, the Signal Desk console and Windows / Android clients into one system. The public repository ships 7 generic plugins, 16 neutral persona cards (the default demo persona is `demo` / 小满), the generic console visual template and the generic client shells. It **does not contain any private content for a real operating persona, real accounts, group IDs, personal preferences or deployment secrets**.
 
 > Real personas (character cards, reply libraries, stance strategies, sticker assets, etc.) belong to the deployment side: keep them in your own private overlay or private build directory, and do not commit them to this repository or its history.
 
@@ -109,7 +109,7 @@ Latest local verification (2026-12-27):
 
 ## Changelog
 
-- **2026-12-27**: README gained a branded header, jump links, Chinese/English switch and generic template previews; added `README.en.md` and `docs/screenshots/`.
+- **2026-12-27**: Positioning unified as “an open-source AI Agent operations and safety platform for group chats”; README gained a branded header, jump links, Chinese/English switch and generic template previews; added `README.en.md` and `docs/screenshots/`.
 - **2026-12-27**: Shell clients upgraded to v1.2.0 (named profiles, config import/export, health monitoring backoff, Android downloads and overflow menu, etc.).
 - **2026-12-27**: 7 plugins and the frontend dropped legacy compatibility and dead code; all checks pass.
 - Earlier notes and cleanup details are in [`CHANGELOG.md`](CHANGELOG.md) (Chinese).

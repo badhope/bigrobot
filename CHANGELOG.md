@@ -6,6 +6,8 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ### 文档与视觉
 
+- 项目定位统一为：**面向群聊场景的开源 AI Agent 安全运行平台**（Signal Desk）。
+
 - README 重做：顶部 BigRobot logo、目录跳转、中英文切换、通用模板界面预览和品牌色说明。
 - 新增 `README.en.md`（English README）与 `docs/screenshots/`（占位模板截图，不含真实部署数据）。
 - README 结构改为功能总览、界面预览、快速开始、插件、主题模板、客户端、安全约定与文档入口。
