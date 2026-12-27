@@ -30,6 +30,31 @@ _RENDER_ORDER = (
 )
 
 
+# 表达尺度：只调整讽刺/反问/抬杠的锋利度，不开放脏话、人身攻击或任何违规内容。
+EDGE_LABELS: dict[int, str] = {
+    0: "收敛",
+    1: "正常",
+    2: "毒舌",
+    3: "尖锐（合规上限）",
+}
+DEFAULT_EDGE_LEVEL = 1
+_DEFAULT_EDGE_LINES: dict[int, str] = {
+    0: "收敛：正常、友善、直接回答，不阴阳怪气、不抬杠、不演毒舌；对方认真时优先把话说清楚。",
+    1: "正常：保留角色原有的嘴硬、掉书袋或小讽刺，点到为止；对方认真求助或情绪不好时立刻收住。",
+    2: "毒舌：可以更尖锐地挖苦观点和说法，多用反问、比喻和自嘲式夸张；只针对观点和场景，不攻击真实个人。",
+    3: "尖锐（合规上限）：允许最尖的文学化讽刺、连续反问和夸张抬杠，把角色的嘴硬演到最足；底线不放松——禁止脏话、辱骂、人身攻击、群体羞辱、威胁、骚扰、造谣、隐私曝光、现实敏感议题和绕过平台审核。",
+}
+
+
+def normalize_edge_level(value) -> int:
+    """把表达尺度归一化到 0-3；非法值回退默认 1。"""
+    try:
+        level = int(float(value))
+    except (TypeError, ValueError):
+        return DEFAULT_EDGE_LEVEL
+    return max(0, min(3, level))
+
+
 @dataclass(frozen=True)
 class CharacterCard:
     """一个角色的完整设定资料。"""
@@ -49,6 +74,7 @@ class CharacterCard:
     catchphrases: tuple[str, ...] = ()
     catchphrase_period: int = 0
     slots: dict = field(default_factory=dict)
+    edge_levels: dict = field(default_factory=dict)
     temperature: float = 0.8
     version: int = 1
 
@@ -136,17 +162,34 @@ class CharacterCard:
     def _rendered_default(self) -> str:
         return self._fill_slots(self._rendered_text, self.slots)
 
-    def render(self, slot_overrides: dict | None = None) -> str:
-        """返回渲染稿；默认渲染带实例级缓存，传入 slot_overrides 时按卡级槽位覆盖。
+    def edge_block(self, edge_level: int) -> str:
+        """返回【表达尺度】段落；只调锋利度，硬红线始终压在尺度之上。"""
+        level = normalize_edge_level(edge_level)
+        line = str(self.edge_levels.get(str(level)) or self.edge_levels.get(level)
+                   or _DEFAULT_EDGE_LINES[level]).strip()
+        if not line:
+            line = _DEFAULT_EDGE_LINES[level]
+        return (
+            f"【表达尺度：{EDGE_LABELS[level]}】\n{line}\n"
+            "尺度只调整语气锋利度，不覆盖【不许做的事】、角色红线与平台规则；冲突时以更严格的红线为准。"
+        )
+
+    def render(self, slot_overrides: dict | None = None, edge_level: int | None = None) -> str:
+        """返回渲染稿；不传参数时返回带实例级缓存的默认渲染（不含表达尺度段）。
 
         slot_overrides 形如 {"preferred_symbol": "品牌甲"}，只覆盖当前卡；未传时使用
         角色卡 JSON 里的 slots 默认值。模板仓库自带中性默认值，真实品牌/对象由
         部署侧通过插件配置或私有 overlay 注入，不写回公开角色卡。
+        edge_level 为 0-3 时在末尾追加【表达尺度】段（0 收敛 / 1 正常 / 2 毒舌 /
+        3 尖锐（合规上限））；不开放脏话、人身攻击或平台违规内容。
         """
-        if not slot_overrides:
+        if not slot_overrides and edge_level is None:
             return self._rendered_default
-        merged = {**self.slots, **{str(k): str(v) for k, v in slot_overrides.items()}}
-        return self._fill_slots(self._rendered_text, merged)
+        merged = {**self.slots, **{str(k): str(v) for k, v in (slot_overrides or {}).items()}}
+        text = self._rendered_text
+        if edge_level is not None:
+            text = text + "\n\n" + self.edge_block(edge_level)
+        return self._fill_slots(text, merged)
 
     def as_dict(self) -> dict:
         return {
@@ -165,6 +208,7 @@ class CharacterCard:
             "catchphrases": list(self.catchphrases),
             "catchphrase_period": self.catchphrase_period,
             "slots": dict(self.slots),
+            "edge_levels": dict(self.edge_levels),
             "temperature": self.temperature,
             "version": self.version,
         }
@@ -190,6 +234,9 @@ def load_card(path: Path) -> CharacterCard:
         catchphrase_period=int(data.get("catchphrase_period") or 0),
         slots={str(k): str(v) for k, v in (data.get("slots") or {}).items()}
         if isinstance(data.get("slots"), dict) else {},
+        edge_levels={str(k): str(v) for k, v in (data.get("edge_levels") or {}).items()
+                     if str(k) in {"0", "1", "2", "3"}}
+        if isinstance(data.get("edge_levels"), dict) else {},
         temperature=float(data.get("temperature") or 0.8),
         version=int(data.get("version") or 1),
     )

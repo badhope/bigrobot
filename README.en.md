@@ -103,7 +103,7 @@ README.en.md           English README
 
 Latest local verification (2026-12-27):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 372 tests pass.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 374 tests pass.
 - Console frontend: `tsc --noEmit` passes; 341 unit tests pass; `npm run build` succeeds.
 - Desktop client: `node --test clients/desktop/test/lib.test.cjs` 9 tests pass; Electron smoke passes.
 - Android: `ShellUtilsTest` 31 JVM assertions pass; APK v2/v3 signature verification passes.

@@ -29,7 +29,7 @@ from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
 from bigrobot_persona_core import ensemble, persona_caps, personas, quality
-from bigrobot_persona_core.character import CharacterCard, load_all
+from bigrobot_persona_core.character import DEFAULT_EDGE_LEVEL, EDGE_LABELS, CharacterCard, load_all, normalize_edge_level
 from bigrobot_persona_core.character_guard import check_reply
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,8 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.last_user: dict[str, str] = {}
         self.caps_items: dict = {}
         self.slot_overrides: dict[str, dict[str, str]] = {}
+        self.edge_level: int = DEFAULT_EDGE_LEVEL
+        self.edge_overrides: dict[str, int] = {}
         self._state_loaded = False
         self._storage_failed = False
         self._dirty = False
@@ -150,6 +152,8 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.rewrite_timeout_s = min(120.0, max(5.0, _as_float(cfg.get("rewrite_timeout_s"), 30.0)))
         self.caps_items = self._parse_caps(cfg.get("persona_caps_items"))
         self.slot_overrides = self._parse_slot_overrides(cfg.get("persona_slot_overrides"))
+        self.edge_level = normalize_edge_level(cfg.get("persona_edge_level", DEFAULT_EDGE_LEVEL))
+        self.edge_overrides = self._parse_edge_overrides(cfg.get("persona_edge_overrides"))
         self.attach_images_enabled = _as_bool(cfg.get("attach_images_enabled"), True)
         try:
             max_img = int(float(cfg.get("attach_max_images", 2)))
@@ -183,10 +187,42 @@ class BigRobotPersonaPlugin(BasePlugin):
                 out[pid.strip()] = clean
         return out
 
+    @staticmethod
+    def _parse_edge_overrides(raw) -> dict[str, int]:
+        """解析 persona_edge_overrides：{"card_id": 0-3}，非法项忽略并钳制到 0-3。"""
+        if isinstance(raw, dict):
+            data = raw
+        else:
+            text = str(raw or "").strip()
+            if not text:
+                return {}
+            try:
+                data = json.loads(text)
+            except ValueError:
+                logger.warning("bigrobot-persona: persona_edge_overrides 不是合法 JSON，已忽略")
+                return {}
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, int] = {}
+        for pid, value in data.items():
+            if not isinstance(pid, str) or isinstance(value, bool):
+                continue
+            if not isinstance(value, (int, float, str)):
+                continue
+            try:
+                out[pid.strip()] = normalize_edge_level(value)
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def edge_level_for(self, card: CharacterCard) -> int:
+        """当前卡生效的表达尺度：卡级覆盖优先，其次全局配置，范围 0-3。"""
+        return normalize_edge_level(self.edge_overrides.get(card.id, self.edge_level))
+
     def card_text(self, card: CharacterCard) -> str:
-        """渲染角色卡；若配置了 persona_slot_overrides 则按卡注入槽位值。"""
+        """渲染角色卡：注入槽位覆盖，并追加当前表达尺度段（仅调锋利度，红线不变）。"""
         overrides = self.slot_overrides.get(card.id)
-        return card.render(overrides) if overrides else card.render()
+        return card.render(overrides, edge_level=self.edge_level_for(card))
 
     @staticmethod
     def _parse_caps(raw) -> dict:
@@ -670,6 +706,11 @@ class BigRobotPersonaPlugin(BasePlugin):
             f"· 质量闸门：{self.gate_mode}；重写模型：{self.model_uuid or '自动取宿主第一个模型'}"
             f"（超时 {self.rewrite_timeout_s:g}s）；角色卡 {len(self.cards)} 张"
         )
+        edge_desc = f"{self.edge_level}·{EDGE_LABELS.get(self.edge_level, EDGE_LABELS[1])}"
+        lines.append(
+            f"· 表达尺度：{edge_desc}（0 收敛 / 1 正常 / 2 毒舌 / 3 尖锐·合规上限）；"
+            f"单角色覆盖 {len(self.edge_overrides)} 个（仅调讽刺锋利度，不开放脏话、人身攻击或违规内容）"
+        )
         lines.append(
             "· 累计统计：注入 {injected} 次 / 体检 {checked} 条 / 高危 {high} 条 / 改写 {rewritten} 条 / "
             "重答 {regen} 条 / 择优选中 {ensemble_chosen} 次 / 改写失败 {rewrite_failed} 次 / "
@@ -702,6 +743,7 @@ class BigRobotPersonaPlugin(BasePlugin):
             f"温度：{card.temperature:g}｜版本 v{card.version}｜渲染后 {len(rendered)} 字",
             f"结构化事实 {len(card.fields)} 条｜经历 {len(card.lore)} 条｜专业底稿 {len(card.knowledge)} 条｜"
             f"参考语气 {len(card.voice_samples)} 条｜禁忌 {len(card.taboos)} 条",
+            f"表达尺度：{self.edge_level_for(card)}·{EDGE_LABELS.get(self.edge_level_for(card), EDGE_LABELS[1])}",
         ]
         if card.catchphrases:
             lines.append("标志性口癖：" + " / ".join(card.catchphrases))

@@ -100,3 +100,21 @@ def test_card_slot_overrides_are_per_render_and_not_cached_globally(tmp_path: Pa
     assert "私有品牌甲" not in card.render()
     unknown = card.render({"preferred_symbol": "X", "not_a_slot": "ignored"})
     assert "X" in unknown
+
+
+def test_edge_level_only_changes_sharpness_and_never_drops_redlines():
+    card = load_all()["ah-q"]
+    assert "表达尺度" not in card.render()
+    calm = card.render(edge_level=0)
+    normal = card.render(edge_level=1)
+    sharp = card.render(edge_level=3)
+    assert "【表达尺度：收敛】" in calm
+    assert "【表达尺度：正常】" in normal
+    assert "【表达尺度：尖锐（合规上限）】" in sharp
+    for text in (calm, normal, sharp):
+        assert "【不许做的事】" in text
+        assert "不碰现实政治" in text
+        assert "{{" not in text and "}}" not in text
+    assert "禁止脏话" in sharp and "人身攻击" in sharp and "平台审核" in sharp
+    assert card.render(edge_level=99) == sharp
+    assert card.render(edge_level=-5) == calm

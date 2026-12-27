@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-persona
   repository: https://github.com/badhope/bigrobot
-  version: 0.1.2
+  version: 0.1.3
   description:
     en_US: 'Character cards, persona injection and an output quality gate: renders 21 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
     zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 21 张卡（含 5 张经典文学讽刺占位角色，槽位可覆盖），demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
@@ -63,6 +63,26 @@ spec:
       description:
         en_US: 'Optional JSON mapping card ids to slot values, e.g. {"ah-q":{"preferred_symbol":"brand-a","rival_symbol":"brand-b"}}. Replaces {{slot}} placeholders in the selected card without editing public card files; invalid JSON is ignored.'
         zh_Hans: '可选 JSON，按角色卡覆盖 {{槽位}} 变量，例如 {"ah-q":{"preferred_symbol":"品牌甲","rival_symbol":"品牌乙"}}。只替换选中角色卡里的槽位，不改公开角色卡文件；非法 JSON 会被忽略。'
+      default: ''
+      required: false
+    - name: persona_edge_level
+      type: integer
+      label:
+        en_US: Expression edge level (0-3, compliant)
+        zh_Hans: 表达锋利度（0-3，合规尺度）
+      description:
+        en_US: 'Style sharpness only: 0 calm, 1 normal, 2 sharp-tongued, 3 pointed (compliant ceiling). Higher levels add irony, rhetorical questions and banter, never profanity, personal attacks, harassment, slurs, doxxing, rumors or platform-rule bypass. Hard guardrails stay active at every level.'
+        zh_Hans: '只调语气锋利度：0 收敛 / 1 正常 / 2 毒舌 / 3 尖锐（合规上限）。等级越高，反问、讽刺、抬杠越足；任何等级都不开放脏话、辱骂、人身攻击、骚扰、造谣、隐私曝光或绕过平台审核，角色红线与质量闸门始终生效。'
+      default: 1
+      required: false
+    - name: persona_edge_overrides
+      type: text
+      label:
+        en_US: Per-card expression edge overrides (JSON)
+        zh_Hans: 按角色覆盖表达锋利度（JSON）
+      description:
+        en_US: 'Optional JSON mapping card ids to 0-3, e.g. {"ah-q":2,"belikov":0}. Overrides persona_edge_level for selected cards only; invalid values are clamped or ignored.'
+        zh_Hans: '可选 JSON，按角色卡覆盖锋利度 0-3，例如 {"ah-q":2,"belikov":0}。只对指定卡生效，非法值会被钳制或忽略；仍然受合规底线约束。'
       default: ''
       required: false
     - name: gate_mode

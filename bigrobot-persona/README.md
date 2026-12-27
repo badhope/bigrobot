@@ -18,7 +18,7 @@ BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用�
 lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 ```
 
-插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
+插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`persona_edge_level`、`persona_edge_overrides`、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
 
 权限：`storage.plugin`、`models.read`、`models.invoke`。
 
@@ -26,7 +26,7 @@ lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 
 `data/characters/<id>.json` 是唯一事实源。渲染顺序：`你是「名字」。tagline` →【设定事实】→【身份】【来历】【所处的世界】【外形】【性格】【习惯与癖好】【关系】【说话方式】【小动作与口癖】【分寸与红线】→【经历年表】→【专业底稿】→【场景反应手册】→【参考语气】→【不许做的事】→【资料没有的事】。
 
-字段：`id`、`name`、`tagline`、`fields`、`narrative`、`lore`、`knowledge`、`playbook`、`taboos`、`voice_samples`、`catchphrases`、`slots`、`temperature`、`version`、`unknown_policy`。
+字段：`id`、`name`、`tagline`、`fields`、`narrative`、`lore`、`knowledge`、`playbook`、`taboos`、`voice_samples`、`catchphrases`、`slots`、`edge_levels`、`temperature`、`version`、`unknown_policy`。
 
 内置 21 张卡：`demo` 小满（默认，中性示例）、`zero` 零、`secretary` 白、`minimal` 剪、`presale` 岚、`tech` 椋、`analyst` 数、`researcher` 砚、`socratic` 问、`study-coach` 岸、`interview-coach` 影、`creative` 栗、`copywriter` 棠、`schedule` 时、`companion` 澜、`warm` 满，以及 5 张经典文学讽刺占位角色：`ah-q` 阿Q、`kong-yiji` 孔乙己、`don-quixote` 堂吉诃德、`ochumelov` 奥楚蔑洛夫、`belikov` 别里科夫。
 
@@ -58,6 +58,28 @@ lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 - 角色专属的立场判定、兜底话术、尾部提醒等策略建议放在私有构建里扩展，不要硬编码进公共模板。
 - 代码里所有日志、文档、测试与默认值使用占位 id/号码（`demo`、`1000001` 等），不要写真实账号或具体争议内容。
 - `CharacterCard.render()` 带实例级缓存，同一条回复多次审计/重写不会重复拼接。
+
+## 表达锋利度（合规尺度开关）
+
+`persona_edge_level` 是全局“表达锋利度”开关，取值 0–3，默认 1；`persona_edge_overrides` 可以按角色卡覆盖（JSON，例如 `{"ah-q": 2}`）。角色卡的 `edge_levels` 可自定义每个等级的一句话；没写时用内置的通用尺度说明。
+
+| 等级 | 名称 | 只调什么 | 始终不允许 |
+| --- | --- | --- | --- |
+| 0 | 收敛 | 正常、友善、直接回答，不阴阳、不抬杠 | 脏话、辱骂、人身攻击、骚扰、群体羞辱、造谣、隐私曝光、现实敏感议题、绕平台审核 |
+| 1 | 正常 | 保留角色原有的嘴硬和小讽刺，点到为止 | 同上 |
+| 2 | 毒舌 | 更尖锐的观点挖苦、反问、比喻、自嘲式夸张；只对说法和场景 | 同上 |
+| 3 | 尖锐（合规上限） | 最尖的文学化讽刺、连续反问、夸张抬杠 | 同上 |
+
+这个尺度**不开放骂人脏话、人身攻击或平台违规内容**——不存在“开了就能骂”的档位。每一档都会把 `【不许做的事】`、角色红线与平台规则压在尺度之上，冲突时以更严格的红线为准；质量闸门的 `incivility` 等高危规则也不改。
+
+```json
+{
+  "persona_edge_level": 2,
+  "persona_edge_overrides": {"belikov": 1, "ah-q": 3}
+}
+```
+
+`/persona show <id>` 与 `/persona status` 会显示当前生效的表达尺度。
 
 ## 质量闸门规则码
 

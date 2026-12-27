@@ -103,7 +103,7 @@ README.en.md           English README
 
 最近一次本地验证（2026-12-27）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 372 项通过。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 374 项通过。
 - 控制台前端：`tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
 - 桌面端：`node --test clients/desktop/test/lib.test.cjs` 9 项通过，Electron 冒烟通过。
 - Android：`ShellUtilsTest` 31 项 JVM 断言通过，APK v2/v3 验签通过。

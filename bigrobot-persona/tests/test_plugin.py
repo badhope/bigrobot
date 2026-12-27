@@ -150,3 +150,22 @@ def test_slot_overrides_from_config_and_fallback():
     assert "{{" not in text
     bad, _ = _make({"persona_slot_overrides": "{bad json"})
     assert bad.slot_overrides == {}
+
+
+def test_edge_level_config_override_and_clamp():
+    plugin, _ = _make({"default_persona": "ah-q", "persona_edge_level": 2})
+    text = plugin.card_text(plugin.cards["ah-q"])
+    assert "【表达尺度：毒舌】" in text
+    assert "【不许做的事】" in text
+    assert "不碰现实政治" in text
+
+    plugin2, _ = _make({"default_persona": "ah-q", "persona_edge_level": 0,
+                        "persona_edge_overrides": json.dumps({"ah-q": 3, "belikov": 99})})
+    assert plugin2.edge_level == 0
+    assert plugin2.edge_level_for(plugin2.cards["ah-q"]) == 3
+    assert plugin2.edge_level_for(plugin2.cards["belikov"]) == 3
+    assert "【表达尺度：尖锐（合规上限）】" in plugin2.card_text(plugin2.cards["ah-q"])
+    assert "【表达尺度：收敛】" in plugin2.card_text(plugin2.cards["demo"])
+
+    bad, _ = _make({"persona_edge_level": "oops", "persona_edge_overrides": "{bad json"})
+    assert bad.edge_level == 1 and bad.edge_overrides == {}
