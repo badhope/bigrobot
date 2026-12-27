@@ -23,17 +23,19 @@
   .signal span { width:4px; background:var(--orange); border-radius:2px; animation: pulse 1.4s infinite ease-in-out; }
   .signal span:nth-child(1){height:8px;animation-delay:0s}.signal span:nth-child(2){height:14px;animation-delay:.15s}.signal span:nth-child(3){height:10px;animation-delay:.3s}.signal span:nth-child(4){height:18px;animation-delay:.45s}
   @keyframes pulse { 0%,100%{opacity:.35;transform:scaleY(.7)} 50%{opacity:1;transform:scaleY(1)} }
-  .main { padding:40px 48px; display:flex; align-items:center; justify-content:center; }
-  .panel { width:min(640px, 100%); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:32px 36px 28px; box-shadow: 0 24px 60px rgba(24,23,20,.08); }
-  .eyebrow { font-size:11px; letter-spacing:.2em; color:var(--orange); font-weight:800; margin-bottom:10px; }
-  h2 { font-size:26px; margin:0 0 8px; letter-spacing:-.01em; }
-  .sub { color:var(--muted); font-size:13px; line-height:1.7; margin:0 0 20px; }
+  .main { padding:26px 48px; display:flex; align-items:center; justify-content:center; }
+  .panel { width:min(660px, 100%); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:26px 34px 22px; box-shadow: 0 24px 60px rgba(24,23,20,.08); }
+  .eyebrow { font-size:11px; letter-spacing:.2em; color:var(--orange); font-weight:800; margin-bottom:8px; }
+  h2 { font-size:25px; margin:0 0 6px; letter-spacing:-.01em; }
+  .sub { color:var(--muted); font-size:13px; line-height:1.65; margin:0 0 14px; }
   .banner { display:none; align-items:flex-start; gap:10px; background:#fff3ee; border:1px solid #f4c4b1; color:#8f3516; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.55; margin-bottom:16px; }
   .banner.show { display:flex; }
   .banner strong { display:block; margin-bottom:2px; }
   .current { display:none; font-size:12px; color:var(--teal); margin:-10px 0 14px; line-height:1.6; }
   .current.show { display:block; }
-  label { display:block; font-size:12px; font-weight:700; letter-spacing:.05em; margin-bottom:8px; }
+  label { display:block; font-size:12px; font-weight:700; letter-spacing:.05em; margin-bottom:6px; }
+  .name-row { margin-bottom:12px; }
+  .name-row input { width:100%; height:40px; font-family:inherit; font-size:13px; }
   .url-row { display:flex; gap:10px; }
   input { flex:1; min-width:0; height:46px; border:1px solid #cfc8bb; border-radius:9px; background:#fff; padding:0 14px; font-size:14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:var(--ink); outline:none; }
   input:focus { border-color:var(--orange); box-shadow:0 0 0 3px rgba(238,90,42,.13); }
@@ -61,13 +63,13 @@
   .diag dl { display:grid; grid-template-columns: 88px 1fr; gap:5px 10px; margin:0; font-size:12px; line-height:1.5; }
   .diag dt { color:var(--muted); }
   .diag dd { margin:0; color:#36332e; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; word-break:break-all; }
-  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
-  .tips { margin-top:22px; padding-top:18px; border-top:1px dashed #d8d1c5; font-size:12px; color:var(--muted); line-height:1.75; }
+  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; }
+  .tips { margin-top:16px; padding-top:14px; border-top:1px dashed #d8d1c5; font-size:12px; color:var(--muted); line-height:1.7; }
   .tips b { color:#3d3a34; }
   .tips code { background:#ede8de; border-radius:4px; padding:1px 5px; font-family: ui-monospace, Consolas, monospace; font-size:11.5px; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   .chip { border:1px solid #d8d1c5; background:#fff; border-radius:999px; padding:4px 10px; font-size:11.5px; color:#5f5a51; }
-  .foot { margin-top:18px; display:flex; justify-content:space-between; color:#9a9489; font-size:11px; }
+  .foot { margin-top:14px; display:flex; justify-content:space-between; color:#9a9489; font-size:11px; }
   @media (max-width: 900px) { body{grid-template-columns:1fr} .poster{display:none} .main{padding:24px 16px} .panel{padding:26px 20px} .url-row{flex-direction:column} .actions{flex-direction:column-reverse} .actions button{width:100%} }
 </style>
 </head>
@@ -88,12 +90,16 @@
     <p class="sub">输入 LangBot / BigRobot 控制台根地址。支持局域网、端口转发或反向代理后的 HTTP/HTTPS 地址；可一键测试健康状态并查看诊断信息。</p>
     <div id="banner" class="banner" role="alert"></div>
     <div id="current" class="current"></div>
+    <div class="name-row">
+      <label for="name">环境名称（可选）</label>
+      <input id="name" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="例如：线上 / 本机 / 测试环境">
+    </div>
     <label for="url">控制台地址</label>
     <div class="url-row">
       <input id="url" type="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:5300">
       <button id="test" class="btn-ghost" type="button">测试连接</button>
     </div>
-    <div id="recents" class="recents" aria-label="最近使用的地址"></div>
+    <div id="recents" class="recents" aria-label="已保存的环境"></div>
     <div id="status" class="status" aria-live="polite">填写地址后点「测试连接」或直接进入。</div>
     <div id="diag" class="diag" aria-live="polite">
       <div class="diag-head">
@@ -126,6 +132,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const urlInput = $('url');
+  const nameInput = $('name');
   const testBtn = $('test');
   const saveBtn = $('save');
   const statusEl = $('status');
@@ -162,27 +169,31 @@
     saveBtn.textContent = busy ? '连接中…' : lastSaveLabel;
   }
 
-  function renderRecents(list, currentUrl) {
+  function renderProfiles(list, currentUrl) {
     recentsEl.textContent = '';
-    const items = Array.isArray(list) ? list.filter((u) => typeof u === 'string' && u) : [];
+    const items = Array.isArray(list)
+      ? list.filter((p) => p && typeof p.url === 'string' && p.url)
+      : [];
     if (!items.length) {
       recentsEl.classList.remove('show');
       return;
     }
     const label = document.createElement('div');
     label.className = 'recent-label';
-    label.textContent = '最近使用的地址（点击填入）';
+    label.textContent = '已保存环境（点击填入，最多 8 个）';
     recentsEl.appendChild(label);
-    items.forEach((item) => {
+    items.forEach((profile) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip-btn';
-      btn.textContent = item + (item === currentUrl ? ' · 当前' : '');
-      btn.title = item;
+      const shown = profile.url.replace(/^https?:\/\//, '');
+      btn.textContent = (profile.name || shown) + ' · ' + shown + (profile.url === currentUrl ? ' · 当前' : '');
+      btn.title = profile.url;
       btn.addEventListener('click', () => {
-        urlInput.value = item;
+        urlInput.value = profile.url;
+        nameInput.value = profile.name || '';
         urlInput.focus();
-        setStatus('已填入最近地址，点「测试连接」或直接进入。', '');
+        setStatus('已填入环境「' + (profile.name || '') + '」，点「测试连接」或直接进入。', '');
       });
       recentsEl.appendChild(btn);
     });
@@ -216,7 +227,7 @@
       testBtn.disabled = saveBtn.disabled = true;
       return;
     }
-    const ver = api.appVersion || '1.1.0';
+    const ver = api.appVersion || '1.2.0';
     $('ver').textContent = 'v' + ver;
     $('posterVer').textContent = '桌面端 v' + ver;
     if (offline) {
@@ -227,15 +238,18 @@
     try {
       const cfg = await api.getConfig();
       urlInput.value = cfg.serverUrl || 'http://127.0.0.1:5300';
-      renderRecents(cfg.recentServers, cfg.serverUrl);
+      nameInput.value = cfg.profileName || '';
+      renderProfiles(cfg.profiles, cfg.serverUrl);
       if (cfg.currentUrl && cfg.connection && cfg.connection.state === 'online') {
-        currentEl.textContent = '当前已连接：' + cfg.currentUrl + (cfg.connection.latencyMs ? ' · ' + cfg.connection.latencyMs + ' ms' : '');
+        const activeName = cfg.profileName ? '「' + cfg.profileName + '」 ' : '';
+        currentEl.textContent = '当前已连接：' + activeName + cfg.currentUrl + (cfg.connection.latencyMs ? ' · ' + cfg.connection.latencyMs + ' ms' : '');
         currentEl.classList.add('show');
       }
-      if (cfg.serverUrl) setStatus(offline ? '正在自动检测上次保存的地址…' : '已载入上次保存的地址。', '');
+      if (cfg.serverUrl) setStatus(offline ? '正在自动检测上次保存的地址…' : '已载入上次保存的环境。', '');
     } catch {
       urlInput.value = 'http://127.0.0.1:5300';
     }
+    document.body.dataset.ready = '1';
     urlInput.focus();
     urlInput.select();
     if (offline) await testConnection({ silent: true });
@@ -272,7 +286,7 @@
     if (!value) { setStatus('请先填写控制台地址。', 'bad'); return; }
     setBusy(true);
     try {
-      const res = await api.saveServer(value);
+      const res = await api.saveServer(value, nameInput.value.trim());
       if (!res.ok) {
         setStatus(res.message || '地址不正确', 'bad');
         setBusy(false);
@@ -288,7 +302,8 @@
   async function copyDiagnostics() {
     if (!api) return;
     const lines = [
-      'BigRobot Console v' + (api.appVersion || '1.1.0'),
+      'BigRobot Console v' + (api.appVersion || '1.2.0'),
+      '环境名称: ' + (nameInput.value.trim() || '未命名'),
       '目标地址: ' + urlInput.value.trim(),
       '健康检查: ' + (lastDiag ? lastDiag.health : '未测试'),
       'HTTP 状态: ' + (lastDiag ? lastDiag.status : '—'),
@@ -310,6 +325,7 @@
   saveBtn.addEventListener('click', saveAndEnter);
   copyBtn.addEventListener('click', copyDiagnostics);
   urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveAndEnter(); });
+  nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveAndEnter(); });
   init();
 })();
 </script>

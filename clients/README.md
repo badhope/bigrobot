@@ -2,15 +2,16 @@
 
 一个**壳客户端**：把部署在服务器上的 BigRobot / LangBot 控制台包装成 Windows 桌面程序和 Android 应用。机器人后端、QQ 协议端和插件仍运行在服务器，客户端只负责连接、加载控制台并提供原生增强；不保存账号密码，也不内置机器人逻辑。
 
-当前模板版本：**1.1.0**（桌面 Electron + Android 原生 WebView）。
+当前模板版本：**1.2.0**（桌面 Electron + Android 原生 WebView）。
 
 ## 功能概览
 
-- **连接与诊断**：控制台地址规范化（只接受 http/https，拒绝内嵌账号密码）、`/healthz` 健康检查、HTTP 状态/耗时/BigRobot 识别诊断卡片、一键复制诊断、最近 5 个服务器地址、设置页自动探测失败原因。
-- **离线与恢复**：断线、HTTP 5xx、渲染进程崩溃进入离线恢复页并显示原因；网络恢复自动重连；桌面托盘每 60 秒后台监控（可关闭）并通知掉线/恢复；Android 网络恢复回调自动重载。
-- **原生集成**：桌面系统托盘、窗口位置/大小/最大化保存、下载完成通知、打开下载目录、清除本地会话与缓存、单实例锁、快捷键；Android 顶部刷新/加载进度、系统文件选择器（含多选）、JS `alert/confirm/prompt` 原生对话框、DownloadManager 下载（带 Cookie）、`blob:` 导出的可信页面保存桥、自适应图标。
+- **连接与诊断**：地址规范化（只接受 http/https，拒绝内嵌账号密码）；`/healthz` 健康检查 + 诊断卡片（目标、健康、HTTP 状态、耗时、BigRobot 识别、时间）+ 一键复制诊断；连接拒绝/DNS/超时/证书/重置等中文原因。
+- **环境档案与配置**：最多 8 个命名环境档案（名称 + 地址，当前优先、同名可改名、无名称取 host）；设置页环境名称输入与芯片；配置导入/导出 JSON 仅含地址/档案/开关，不包含 Cookie、Token 或凭据；导入校验至少一个有效地址。
+- **离线与恢复**：断线、HTTP 5xx、渲染进程崩溃进入离线恢复页并显示原因；打开离线页自动探测上次地址；桌面托盘后台监控（可关）使用 60s → 2m → 4m → 5m 指数退避，掉线/恢复通知；Android 网络恢复回调自动重载。
+- **原生集成**：桌面系统托盘（状态/环境名/延迟 + 重新连接 + 服务器设置 + 后台监控开关 + 关闭到托盘开关 + 启动静默最小化开关）、窗口位置/大小/最大化保存、下载完成通知、打开下载目录、清除本地会话与缓存、单实例锁、快捷键；Android 顶部刷新/加载进度/⋮ 更多菜单（分享当前页面、复制当前链接、清除登录状态与缓存、关于）、系统文件选择器（含多选）、JS `alert/confirm/prompt` 原生对话框、DownloadManager 下载（带 Cookie）、`blob:` 导出的可信页面保存桥、WebView 渲染进程崩溃重建、自适应图标。
 - **安全边界**：同源页面留在应用内，外链交系统浏览器；Android 外链 scheme 白名单；下载文件名过滤路径字符；blob 桥校验当前页面属于已连接服务器；不保存账号密码。
-- **配置与清理**：配置原子写入；桌面 `serverUrl / recentServers / closeToTray / healthMonitor`；Android SharedPreferences 保存当前地址与最近 5 个地址；两端均提供清除本地登录状态与缓存。
+- **逻辑测试**：桌面 URL/配置/档案/导入导出/退避/探测共 9 项 Node 单测；Android `ShellUtils` 纯 Java 逻辑有 31 项 JVM 断言，不依赖模拟器；两端 smoke 脚本可用于打包产物验证。
 
 ## Windows 桌面端（Electron）
 
@@ -22,11 +23,11 @@ npm start               # 本地开发（需要 Electron）
 npm run dist:win        # 生成单文件便携 exe（electron-builder portable）
 ```
 
-- 首次打开填写控制台根地址（如 `http://127.0.0.1:5300` 或经反向代理的 HTTPS 地址），可先点「测试连接」。
+- 首次打开填写环境名称（可选）与控制台根地址（如 `http://127.0.0.1:5300` 或经反向代理的 HTTPS 地址），可先点「测试连接」。
 - 配置保存在用户目录的 `config.json`，窗口状态在 `window-state.json`；不保存账号密码。
 - 外链交给系统浏览器；同源页面在应用内加载；支持 `Ctrl+,`（设置）、`F5`（刷新）、`Ctrl+Shift+R`（强制重连）、`Alt+←/→`（前进后退）。
 - 未配置代码签名证书时 Windows SmartScreen 会提示，这是未签名程序的正常现象。
-- 托盘菜单可切换「后台监控服务器状态」与「关闭窗口时最小化到托盘」。
+- 托盘菜单可切换「后台监控服务器状态」「关闭窗口时最小化到托盘」「启动时静默最小化到托盘」；应用菜单可导出/导入配置。
 
 ## Android 端（原生 WebView 壳）
 
@@ -39,10 +40,11 @@ export BIGROBOT_KS=/path/to/release.jks          # 自己的签名 keystore，�
 export BIGROBOT_KS_PASS='***'
 export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 javac 可不填
 ./build_apk.sh ../release
+./test/run_tests.sh                               # ShellUtils JVM 单测（无 javac 时同样需要 ECJ_JAR）
 ```
 
-- minSdk 26 / targetSdk 34，版本 1.1.0 (110)，包名 `top.badhope.bigrobot`。
-- 首次打开填写控制台地址，可点击「测试连接」检查 `/healthz`，保存后进入控制台；支持最近地址芯片与清除本机登录状态。
+- minSdk 26 / targetSdk 34，版本 1.2.0 (120)，包名 `top.badhope.bigrobot`。
+- 首次打开填写控制台地址，可点击「测试连接」检查 `/healthz`，保存后进入控制台；支持最近地址芯片、清除本机登录状态与 ⋮ 菜单（分享/复制/清除/关于）。
 - 只允许同源页面在 WebView 内打开，其他 `http(s)` / `mailto` / `tel` 链接跳到系统应用；支持 HTTPS 与局域网 HTTP。
 - 普通文件下载交给系统 DownloadManager；控制台生成的 `blob:` 导出文件会校验页面来源后保存到下载目录（Android 10+ 走 MediaStore，无存储权限；Android 8–9 未授权时存应用专属下载目录）。
 
@@ -50,5 +52,6 @@ export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 jav
 
 ## 测试
 
-- `desktop/test/lib.test.cjs`：地址规范化、配置读写与最近地址上限、错误分类、`/healthz` 探测、非 BigRobot 200/5xx 区分、拒绝连接容错。
-- `desktop/test/electron-smoke.cjs`：需要 Playwright 与打包后的桌面可执行文件，通过环境变量 `PLAYWRIGHT_MODULE` 指定 Playwright 模块路径；走通设置页 → 测试连接 → 控制台 → 断线离线页 → 重连。
+- `desktop/test/lib.test.cjs`：9 项，覆盖地址规范化、环境档案上限与改名、导入导出字段白名单、健康退避、错误分类、`/healthz` 探测与非 BigRobot 200/5xx 区分。
+- `desktop/test/electron-smoke.cjs`：需要 Playwright 与打包后的桌面可执行文件，通过环境变量 `PLAYWRIGHT_MODULE` 指定 Playwright 模块路径；走通设置页 → 环境命名 → 测试连接 → 控制台 → 断线离线页 → 重连。
+- `android/test/ShellUtilsTest.java` + `test/run_tests.sh`：31 项 JVM 断言（URL 规范化/host/健康响应/文件名清洗/MIME 扩展名）。

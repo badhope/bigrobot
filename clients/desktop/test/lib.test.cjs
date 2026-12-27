@@ -6,12 +6,16 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const {
-  MAX_RECENT_SERVERS,
+  MAX_PROFILES,
   normalizeServerUrl,
   consoleUrl,
   sameOrigin,
   loadConfig,
   saveConfig,
+  saveServerProfile,
+  portableConfig,
+  parseImportedConfig,
+  nextHealthDelay,
   describeProbeError,
   probeServer,
 } = require('../lib.cjs');
@@ -48,42 +52,93 @@ test('sameOrigin compares strict origins', () => {
   assert.equal(sameOrigin('not-a-url', 'http://a/'), false);
 });
 
-test('loadConfig returns safe defaults and saveConfig keeps recents unique and bounded', () => {
+test('loadConfig returns safe defaults and saveConfig keeps profiles normalized', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brcfg-'));
   const file = path.join(dir, 'config.json');
   assert.deepEqual(loadConfig(file), {
     serverUrl: '',
-    recentServers: [],
+    profiles: [],
     closeToTray: false,
     healthMonitor: true,
+    startMinimized: false,
     updatedAt: '',
   });
 
-  let saved = saveConfig(file, { serverUrl: '127.0.0.1:5300/' });
+  let saved = saveServerProfile(file, '127.0.0.1:5300/', '本机');
   assert.equal(saved.serverUrl, 'http://127.0.0.1:5300');
-  assert.deepEqual(saved.recentServers, ['http://127.0.0.1:5300']);
-  assert.equal(saved.healthMonitor, true);
-  assert.equal(saved.closeToTray, false);
+  assert.deepEqual(saved.profiles, [{ name: '本机', url: 'http://127.0.0.1:5300' }]);
 
-  saved = saveConfig(file, { serverUrl: 'https://robot.example.com' });
-  assert.deepEqual(saved.recentServers, ['https://robot.example.com', 'http://127.0.0.1:5300']);
+  saved = saveServerProfile(file, 'https://robot.example.com', '线上');
+  assert.deepEqual(saved.profiles, [
+    { name: '线上', url: 'https://robot.example.com' },
+    { name: '本机', url: 'http://127.0.0.1:5300' },
+  ]);
 
-  saved = saveConfig(file, { closeToTray: true, healthMonitor: false, serverUrl: 'http://127.0.0.1:5300' });
+  // 同名 URL 重新保存时更新名称，并移到最前
+  saved = saveServerProfile(file, 'http://127.0.0.1:5300', '本地调试');
+  assert.equal(saved.profiles[0].name, '本地调试');
+  assert.equal(saved.profiles[0].url, 'http://127.0.0.1:5300');
+  assert.equal(saved.profiles.length, 2);
+
+  // 不填名称时沿用已有名称
+  saved = saveServerProfile(file, 'http://127.0.0.1:5300', '');
+  assert.equal(saved.profiles[0].name, '本地调试');
+
+  // 无名称的新地址按 host 生成默认名称
+  saved = saveServerProfile(file, 'http://10.0.0.9:5300', '');
+  assert.equal(saved.profiles[0].name, '10.0.0.9:5300');
+
+  // 超过上限只保留当前 + 最近的 MAX_PROFILES-1 个
+  for (let i = 0; i < 12; i++) saved = saveServerProfile(file, `http://10.0.0.${i}:5300`, `节点${i}`);
+  assert.equal(saved.profiles.length, MAX_PROFILES);
+  assert.equal(saved.profiles[0].url, 'http://10.0.0.11:5300');
+  assert.equal(new Set(saved.profiles.map((p) => p.url)).size, MAX_PROFILES);
+
+  saved = saveConfig(file, { closeToTray: true, healthMonitor: false, startMinimized: true });
   assert.equal(saved.closeToTray, true);
   assert.equal(saved.healthMonitor, false);
-  assert.equal(saved.serverUrl, 'http://127.0.0.1:5300');
-  assert.deepEqual(saved.recentServers, ['http://127.0.0.1:5300', 'https://robot.example.com']);
-
-  for (let i = 0; i < 8; i++) saved = saveConfig(file, { serverUrl: `http://10.0.0.${i}:5300` });
-  assert.equal(saved.recentServers.length, MAX_RECENT_SERVERS);
-  assert.equal(saved.recentServers[0], 'http://10.0.0.7:5300');
-  assert.equal(new Set(saved.recentServers).size, MAX_RECENT_SERVERS);
+  assert.equal(saved.startMinimized, true);
 
   fs.writeFileSync(file, '{bad json', 'utf8');
-  assert.deepEqual(loadConfig(file).recentServers, []);
+  assert.deepEqual(loadConfig(file).profiles, []);
   assert.equal(loadConfig(file).serverUrl, '');
   assert.equal(loadConfig(file).healthMonitor, true);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('portableConfig/parseImportedConfig export safe config and reject empty files', () => {
+  const raw = {
+    serverUrl: 'https://robot.example.com/',
+    profiles: [{ name: ' 线上 ', url: 'https://robot.example.com' }, { name: '', url: 'http://127.0.0.1:5300/' }],
+    closeToTray: 1,
+    healthMonitor: false,
+    startMinimized: 1,
+    cookies: 'secret',
+    token: 'should-not-export',
+  };
+  const exported = portableConfig(raw);
+  assert.deepEqual(Object.keys(exported).sort(), ['closeToTray', 'healthMonitor', 'profiles', 'serverUrl', 'startMinimized']);
+  assert.equal(exported.serverUrl, 'https://robot.example.com');
+  assert.equal(exported.profiles.length, 2);
+  assert.equal(exported.profiles[0].name, '线上');
+  assert.equal(exported.profiles[1].name, '127.0.0.1:5300');
+  assert.equal(exported.closeToTray, true);
+  assert.equal(exported.healthMonitor, false);
+  assert.equal(exported.startMinimized, true);
+  const imported = parseImportedConfig(exported);
+  assert.equal(imported.serverUrl, 'https://robot.example.com');
+  assert.equal(parseImportedConfig({}), null);
+  assert.equal(parseImportedConfig({ serverUrl: 'ftp://bad' }), null);
+  assert.equal(parseImportedConfig({ profiles: [{ name: 'x', url: '127.0.0.1:5300' }] }).serverUrl, 'http://127.0.0.1:5300');
+});
+
+test('nextHealthDelay backs off exponentially up to 5 minutes', () => {
+  assert.equal(nextHealthDelay(0), 60000);
+  assert.equal(nextHealthDelay(1), 120000);
+  assert.equal(nextHealthDelay(2), 240000);
+  assert.equal(nextHealthDelay(3), 300000);
+  assert.equal(nextHealthDelay(99), 300000);
+  assert.equal(nextHealthDelay(-1), 60000);
 });
 
 test('describeProbeError maps common network failures to actionable Chinese text', () => {

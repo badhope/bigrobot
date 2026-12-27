@@ -36,7 +36,9 @@ const MOCK_PAGE = '<!doctype html><html><body style="background:#14171b;color:#f
     console.log('title:', await page.title());
     await page.waitForSelector('#url');
     console.log('version:', await page.textContent('#ver'));
-    if (!(await page.textContent('#ver')).includes('1.1.0')) throw new Error('version mismatch');
+    if (!(await page.textContent('#ver')).includes('1.2.0')) throw new Error('version mismatch');
+    await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 5000 });
+    await page.fill('#name', '测试环境');
 
     await page.fill('#url', url);
     await page.click('#test');
@@ -53,12 +55,18 @@ const MOCK_PAGE = '<!doctype html><html><body style="background:#14171b;color:#f
 
     const cfgFile = path.join(configHome, 'BigRobot Console', 'config.json');
     let cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
-    console.log('config saved:', cfg.serverUrl === url, 'recents:', cfg.recentServers.length);
-    if (cfg.serverUrl !== url || cfg.recentServers[0] !== url) throw new Error('config mismatch');
+    console.log('config saved:', cfg.serverUrl === url, 'profiles:', cfg.profiles.length, cfg.profiles[0] && cfg.profiles[0].name);
+    if (cfg.serverUrl !== url || cfg.profiles[0].url !== url || cfg.profiles[0].name !== '测试环境') throw new Error('config mismatch');
 
     const menuLabels = await app.evaluate(({ Menu }) => (Menu.getApplicationMenu()?.items || []).map((i) => i.label));
     console.log('menu labels:', menuLabels.join(','));
     if (!menuLabels.includes('连接') || !menuLabels.includes('视图')) throw new Error('menu missing');
+    const bigrobotMenu = await app.evaluate(({ Menu }) => {
+      const top = (Menu.getApplicationMenu()?.items || []).find((i) => i.label === 'BigRobot');
+      return (top?.submenu?.items || []).map((i) => i.label).filter(Boolean);
+    });
+    console.log('BigRobot menu:', bigrobotMenu.join(','));
+    if (!bigrobotMenu.includes('导出配置…') || !bigrobotMenu.includes('导入配置…')) throw new Error('export/import menu missing');
 
     // 断开 mock 服务并刷新，应该进入离线设置页并自动探测失败
     server.closeAllConnections?.();

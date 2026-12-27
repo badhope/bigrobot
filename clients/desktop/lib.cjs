@@ -5,7 +5,9 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 
-const MAX_RECENT_SERVERS = 5;
+const MAX_PROFILES = 8;
+const BASE_HEALTH_INTERVAL_MS = 60000;
+const MAX_HEALTH_INTERVAL_MS = 300000;
 
 /** 把用户输入规范成控制台根地址；只接受 http/https。 */
 function normalizeServerUrl(input) {
@@ -41,26 +43,40 @@ function sameOrigin(a, b) {
   }
 }
 
-function normalizeRecent(list) {
+function defaultProfileName(url) {
+  try {
+    const u = new URL(url);
+    return (u.host || '控制台').slice(0, 40);
+  } catch {
+    return '控制台';
+  }
+}
+
+/** 规范化环境档案列表：URL 去重、名称补全、最多 8 个，当前地址排第一。 */
+function normalizeProfiles(list, currentUrl) {
+  const current = normalizeServerUrl(currentUrl);
   const out = [];
   for (const item of Array.isArray(list) ? list : []) {
-    const url = normalizeServerUrl(item);
-    if (url && !out.includes(url)) out.push(url);
-    if (out.length >= MAX_RECENT_SERVERS) break;
+    if (!item || typeof item !== 'object') continue;
+    const url = normalizeServerUrl(item.url);
+    if (!url || out.some((p) => p.url === url)) continue;
+    const name = typeof item.name === 'string' && item.name.trim()
+      ? item.name.trim().slice(0, 40)
+      : defaultProfileName(url);
+    out.push({ name, url });
+    if (out.length >= MAX_PROFILES) break;
+  }
+  if (current) {
+    const existing = out.find((p) => p.url === current);
+    const rest = out.filter((p) => p.url !== current);
+    out.length = 0;
+    out.push(existing || { name: defaultProfileName(current), url: current }, ...rest);
+    if (out.length > MAX_PROFILES) out.length = MAX_PROFILES;
   }
   return out;
 }
 
-function addRecentServer(list, url) {
-  const normalized = normalizeServerUrl(url);
-  const merged = normalizeRecent([normalized, ...(Array.isArray(list) ? list : [])]);
-  return merged;
-}
-
-/**
- * 读取配置；字段缺失或损坏时回退默认值。
- * 保留当前配置结构，不保留旧版本兼容分支。
- */
+/** 读取配置；字段缺失或损坏时回退安全默认值。 */
 function loadConfig(file) {
   let raw = null;
   try {
@@ -70,15 +86,12 @@ function loadConfig(file) {
     raw = null;
   }
   const serverUrl = raw ? normalizeServerUrl(raw.serverUrl) : '';
-  let recentServers = raw ? normalizeRecent(raw.recentServers) : [];
-  if (serverUrl && !recentServers.includes(serverUrl)) {
-    recentServers = addRecentServer(recentServers, serverUrl);
-  }
   return {
     serverUrl,
-    recentServers,
+    profiles: raw ? normalizeProfiles(raw.profiles, serverUrl) : [],
     closeToTray: Boolean(raw && raw.closeToTray),
     healthMonitor: !raw || raw.healthMonitor !== false,
+    startMinimized: Boolean(raw && raw.startMinimized),
     updatedAt: raw && typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
 }
@@ -87,16 +100,59 @@ function saveConfig(file, patch) {
   const current = loadConfig(file);
   const next = { ...current, ...(patch && typeof patch === 'object' ? patch : {}) };
   next.serverUrl = normalizeServerUrl(next.serverUrl);
-  next.recentServers = normalizeRecent(next.recentServers);
-  if (next.serverUrl) next.recentServers = addRecentServer(next.recentServers, next.serverUrl);
+  next.profiles = normalizeProfiles(next.profiles, next.serverUrl);
   next.closeToTray = Boolean(next.closeToTray);
   next.healthMonitor = next.healthMonitor !== false;
+  next.startMinimized = Boolean(next.startMinimized);
   next.updatedAt = new Date().toISOString();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
   fs.renameSync(tmp, file);
   return next;
+}
+
+/** 保存当前服务器并更新命名环境档案；同名 URL 覆盖名称。 */
+function saveServerProfile(file, url, name) {
+  const normalized = normalizeServerUrl(url);
+  if (!normalized) return null;
+  const cfg = loadConfig(file);
+  const existing = cfg.profiles.find((p) => p.url === normalized);
+  const preferred = typeof name === 'string' ? name.trim().slice(0, 40) : '';
+  const finalName = preferred || (existing && existing.name) || defaultProfileName(normalized);
+  const profiles = normalizeProfiles(
+    [{ name: finalName, url: normalized }, ...cfg.profiles.filter((p) => p.url !== normalized)],
+    normalized,
+  );
+  return saveConfig(file, { serverUrl: normalized, profiles });
+}
+
+/** 可导出的纯配置对象：不包含 Cookie、Token 或任何凭据。 */
+function portableConfig(config) {
+  const cfg = config && typeof config === 'object' ? config : {};
+  const serverUrl = normalizeServerUrl(cfg.serverUrl);
+  return {
+    serverUrl,
+    profiles: normalizeProfiles(cfg.profiles, serverUrl),
+    closeToTray: Boolean(cfg.closeToTray),
+    healthMonitor: cfg.healthMonitor !== false,
+    startMinimized: Boolean(cfg.startMinimized),
+  };
+}
+
+/** 校验导入的配置对象；至少需要一个有效地址，否则返回 null。 */
+function parseImportedConfig(raw) {
+  const base = portableConfig(raw);
+  if (!base.serverUrl && base.profiles.length === 0) return null;
+  if (!base.serverUrl) base.serverUrl = base.profiles[0].url;
+  base.profiles = normalizeProfiles(base.profiles, base.serverUrl);
+  return base;
+}
+
+/** 健康检查退避：连续失败 0 次 60s，1 次 2 分钟，2 次 4 分钟，3 次及以上封顶 5 分钟。 */
+function nextHealthDelay(failureCount) {
+  const n = Math.max(0, Math.min(Number(failureCount) || 0, 3));
+  return Math.min(BASE_HEALTH_INTERVAL_MS * Math.pow(2, n), MAX_HEALTH_INTERVAL_MS);
 }
 
 function describeProbeError(err) {
@@ -191,14 +247,20 @@ function probeServer(base, timeoutMs = 5000) {
 }
 
 module.exports = {
-  MAX_RECENT_SERVERS,
+  MAX_PROFILES,
+  BASE_HEALTH_INTERVAL_MS,
+  MAX_HEALTH_INTERVAL_MS,
   normalizeServerUrl,
   consoleUrl,
   sameOrigin,
-  normalizeRecent,
-  addRecentServer,
+  defaultProfileName,
+  normalizeProfiles,
   loadConfig,
   saveConfig,
+  saveServerProfile,
+  portableConfig,
+  parseImportedConfig,
+  nextHealthDelay,
   describeProbeError,
   probeServer,
 };

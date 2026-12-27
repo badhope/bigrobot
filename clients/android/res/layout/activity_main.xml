@@ -25,7 +25,9 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:letterSpacing="0.04"
+            android:singleLine="true"
             android:text="@string/topbar_title"
             android:textColor="#F6F3EC"
             android:textSize="16sp"
@@ -62,6 +64,24 @@
             android:text="@string/topbar_settings"
             android:textColor="#F6F3EC"
             android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/moreBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/top_btn_bg"
+            android:clickable="true"
+            android:contentDescription="@string/menu_more"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="36dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="⋮"
+            android:textColor="#F6F3EC"
+            android:textSize="20sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <ProgressBar

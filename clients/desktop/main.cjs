@@ -22,6 +22,10 @@ const {
   sameOrigin,
   loadConfig,
   saveConfig,
+  saveServerProfile,
+  portableConfig,
+  parseImportedConfig,
+  nextHealthDelay,
   probeServer,
 } = require('./lib.cjs');
 
@@ -31,7 +35,6 @@ const APP_VERSION = app.getVersion();
 const SETUP_PAGE = path.join(__dirname, 'setup.html');
 const ICON_PNG = path.join(__dirname, 'assets', 'icon.png');
 const ICON_ICO = path.join(__dirname, 'assets', 'icon.ico');
-const HEALTH_INTERVAL_MS = 60000;
 const HEALTH_FIRST_DELAY_MS = 6000;
 
 let mainWindow = null;
@@ -39,8 +42,8 @@ let tray = null;
 let currentServerUrl = '';
 let settingsOpen = false;
 let isQuitting = false;
-let healthInterval = null;
-let healthKickoff = null;
+let healthTimer = null;
+let healthFailures = 0;
 let healthBusy = false;
 let healthFailNotified = false;
 let crashReloads = [];
@@ -176,7 +179,11 @@ function updateTray() {
   const cfg = loadConfig(configFile());
   const statusLabel = connectionLabel();
   tray.setToolTip(`${APP_NAME} · ${statusLabel}`);
-  const detail = [currentServerUrl || '尚未配置服务器', connection.message].filter(Boolean).join(' · ');
+  const activeProfile = cfg.profiles.find((p) => p.url === currentServerUrl);
+  const serverLabel = activeProfile
+    ? `${activeProfile.name} · ${currentServerUrl}`
+    : (currentServerUrl || '尚未配置服务器');
+  const detail = [serverLabel, connection.message].filter(Boolean).join(' · ');
   const menu = Menu.buildFromTemplate([
     { label: statusLabel, enabled: false },
     { label: detail || '未连接', enabled: false, toolTip: detail },
@@ -215,6 +222,15 @@ function updateTray() {
       checked: cfg.closeToTray,
       click: (item) => {
         saveConfig(configFile(), { closeToTray: item.checked });
+        setTimeout(updateTray, 30);
+      },
+    },
+    {
+      label: '启动时静默最小化到托盘',
+      type: 'checkbox',
+      checked: cfg.startMinimized,
+      click: (item) => {
+        saveConfig(configFile(), { startMinimized: item.checked });
         setTimeout(updateTray, 30);
       },
     },
@@ -289,41 +305,48 @@ function applyProbeResult(res) {
 }
 
 function stopHealthMonitor() {
-  if (healthInterval) clearInterval(healthInterval);
-  if (healthKickoff) clearTimeout(healthKickoff);
-  healthInterval = null;
-  healthKickoff = null;
+  if (healthTimer) clearTimeout(healthTimer);
+  healthTimer = null;
+  healthFailures = 0;
+}
+
+function scheduleHealthCheck(delay) {
+  if (healthTimer) clearTimeout(healthTimer);
+  healthTimer = setTimeout(runHealthCheck, delay);
 }
 
 async function runHealthCheck() {
   if (healthBusy) return;
+  healthTimer = null;
   const base = currentServerUrl;
   if (!base) return;
   const cfg = loadConfig(configFile());
-  if (!cfg.healthMonitor) {
-    stopHealthMonitor();
-    return;
-  }
+  if (!cfg.healthMonitor) return;
   healthBusy = true;
   const res = await probeServer(base, 4000);
   healthBusy = false;
   if (base !== currentServerUrl) return;
   if (res.ok && res.bigrobot) {
     const wasOffline = connection.state === 'offline' || connection.state === 'idle';
-    const hadFailNotice = healthFailNotified;
+    healthFailures = 0;
     markOnline(res.latencyMs, res.message);
-    if (hadFailNotice || (wasOffline && isOfflineSetupOpen())) {
-      if (isOfflineSetupOpen()) loadConsole(base);
+    if (wasOffline && isOfflineSetupOpen()) {
+      loadConsole(base);
+      return;
     }
   } else {
     const wasOnline = connection.state === 'online';
     markOffline(res.message || '服务不可用');
+    healthFailures += 1;
     if (wasOnline && !healthFailNotified) {
       healthFailNotified = true;
       notify('BigRobot 控制台连接中断', res.message || '服务暂时不可用', () => {
         showWindow();
       });
     }
+  }
+  if (currentServerUrl === base && loadConfig(configFile()).healthMonitor) {
+    scheduleHealthCheck(nextHealthDelay(healthFailures));
   }
 }
 
@@ -332,8 +355,7 @@ function startHealthMonitor() {
   if (!currentServerUrl) return;
   const cfg = loadConfig(configFile());
   if (!cfg.healthMonitor) return;
-  healthKickoff = setTimeout(runHealthCheck, HEALTH_FIRST_DELAY_MS);
-  healthInterval = setInterval(runHealthCheck, HEALTH_INTERVAL_MS);
+  scheduleHealthCheck(HEALTH_FIRST_DELAY_MS);
 }
 
 function loadConsole(base) {
@@ -353,6 +375,7 @@ function loadConsole(base) {
 
 function createWindow() {
   const saved = readWindowState();
+  const startupCfg = loadConfig(configFile());
   const win = new BrowserWindow({
     width: saved.bounds.width,
     height: saved.bounds.height,
@@ -378,7 +401,7 @@ function createWindow() {
 
   win.once('ready-to-show', () => {
     if (saved.maximized) win.maximize();
-    win.show();
+    if (!startupCfg.startMinimized) win.show();
   });
 
   win.on('close', (event) => {
@@ -501,8 +524,7 @@ function createWindow() {
     }
   });
 
-  const cfg = loadConfig(configFile());
-  if (cfg.serverUrl) loadConsole(cfg.serverUrl);
+  if (startupCfg.serverUrl) loadConsole(startupCfg.serverUrl);
   else showSetup();
 }
 
@@ -538,6 +560,50 @@ function clearLocalData() {
   }).catch(() => {});
 }
 
+async function exportConfigFile() {
+  const opts = {
+    title: '导出 BigRobot Console 配置',
+    defaultPath: path.join(app.getPath('documents'), 'bigrobot-console-config.json'),
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  };
+  const win = getMainWindow();
+  const result = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  if (result.canceled || !result.filePath) return;
+  try {
+    const payload = portableConfig(loadConfig(configFile()));
+    fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    notify('配置已导出', result.filePath);
+  } catch (err) {
+    notify('导出配置失败', err && err.message ? err.message : '未知错误');
+  }
+}
+
+async function importConfigFile() {
+  const opts = {
+    title: '导入 BigRobot Console 配置',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  };
+  const win = getMainWindow();
+  const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  if (result.canceled || !result.filePaths || !result.filePaths.length) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8'));
+    const imported = parseImportedConfig(raw);
+    if (!imported) {
+      notify('导入配置失败', '文件里没有有效的控制台地址');
+      return;
+    }
+    saveConfig(configFile(), imported);
+    if (imported.healthMonitor) startHealthMonitor();
+    else stopHealthMonitor();
+    loadConsole(imported.serverUrl);
+    notify('配置已导入', `${imported.profiles.length} 个环境 · ${imported.serverUrl}`);
+  } catch (err) {
+    notify('导入配置失败', err && err.message ? err.message : '文件格式不正确');
+  }
+}
+
 function buildMenu() {
   const template = [
     {
@@ -553,6 +619,9 @@ function buildMenu() {
             else showSetup();
           },
         },
+        { type: 'separator' },
+        { label: '导出配置…', click: () => { exportConfigFile().catch(() => {}); } },
+        { label: '导入配置…', click: () => { importConfigFile().catch(() => {}); } },
         { label: '清除本地会话与缓存…', click: clearLocalData },
         { type: 'separator' },
         {
@@ -582,6 +651,8 @@ function buildMenu() {
         },
         { label: '重新连接', click: () => { if (currentServerUrl) loadConsole(currentServerUrl); } },
         { type: 'separator' },
+        { label: '导出配置…', click: () => { exportConfigFile().catch(() => {}); } },
+        { label: '导入配置…', click: () => { importConfigFile().catch(() => {}); } },
         { label: '清除本地会话与缓存…', click: clearLocalData },
       ],
     },
@@ -659,6 +730,7 @@ function registerIpc() {
       currentUrl: currentServerUrl,
       version: APP_VERSION,
       platform: process.platform,
+      profileName: (cfg.profiles.find((p) => p.url === currentServerUrl) || {}).name || '',
       connection: { ...connection, serverUrl: connection.serverUrl || currentServerUrl },
       lastDownload,
     };
@@ -673,12 +745,13 @@ function registerIpc() {
     return res;
   });
 
-  ipcMain.handle('desktop:save-server', async (_event, url) => {
+  ipcMain.handle('desktop:save-server', async (_event, url, name) => {
     const normalized = normalizeServerUrl(url);
     if (!normalized) return { ok: false, message: '地址格式不正确，需要 http:// 或 https:// 开头的完整地址' };
-    const cfg = saveConfig(configFile(), { serverUrl: normalized });
-    loadConsole(normalized);
-    return { ok: true, url: normalized, recentServers: cfg.recentServers };
+    const cfg = saveServerProfile(configFile(), normalized, name);
+    loadConsole(cfg.serverUrl);
+    const active = cfg.profiles.find((p) => p.url === cfg.serverUrl);
+    return { ok: true, url: cfg.serverUrl, profiles: cfg.profiles, profileName: active ? active.name : '' };
   });
 
   ipcMain.handle('desktop:open-settings', () => {

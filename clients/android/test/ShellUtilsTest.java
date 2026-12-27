@@ -1,0 +1,50 @@
+package top.badhope.bigrobot;
+
+public class ShellUtilsTest {
+    private static int count = 0;
+
+    private static void check(boolean cond, String label) {
+        count++;
+        if (!cond) throw new AssertionError("FAILED: " + label);
+    }
+
+    private static void eq(String actual, String expected, String label) {
+        check(expected.equals(actual), label + " expected=[" + expected + "] actual=[" + actual + "]");
+    }
+
+    public static void main(String[] args) {
+        eq(ShellUtils.normalizeUrl("http://127.0.0.1:5300/"), "http://127.0.0.1:5300", "trailing slash");
+        eq(ShellUtils.normalizeUrl("192.168.1.10:5300/console/"), "http://192.168.1.10:5300/console", "implicit scheme+path");
+        eq(ShellUtils.normalizeUrl("HTTPS://Robot.Example.com///"), "https://Robot.Example.com", "scheme lower + slash trim");
+        eq(ShellUtils.normalizeUrl("http://localhost:5300/?x=1#frag"), "http://localhost:5300", "strip query/fragment");
+        eq(ShellUtils.normalizeUrl(""), "", "empty");
+        eq(ShellUtils.normalizeUrl("javascript:alert(1)"), "", "reject javascript");
+        eq(ShellUtils.normalizeUrl("ftp://host/"), "", "reject ftp");
+        eq(ShellUtils.normalizeUrl("http://user:pass@host/"), "", "reject credentials");
+        eq(ShellUtils.normalizeUrl("not a url"), "", "reject invalid");
+        eq(ShellUtils.normalizeUrl("http://[::1]:5300/"), "http://[::1]:5300", "ipv6");
+        eq(ShellUtils.hostOf("http://127.0.0.1:5300/login"), "127.0.0.1", "hostOf");
+        eq(ShellUtils.hostOf(""), "", "hostOf empty");
+        eq(ShellUtils.hostOf("not a url"), "", "hostOf invalid");
+        check(ShellUtils.isHealthPayload("{\"code\":0,\"msg\":\"ok\"}"), "health code 0");
+        check(ShellUtils.isHealthPayload("{\"code\": 0 }"), "health code 0 spaces");
+        check(!ShellUtils.isHealthPayload("{\"code\":1,\"msg\":\"fail\"}"), "health code 1");
+        check(!ShellUtils.isHealthPayload("random 0 text"), "health false positive");
+        check(!ShellUtils.isHealthPayload(null), "health null");
+        eq(ShellUtils.extForMime("application/json"), ".json", "mime json");
+        eq(ShellUtils.extForMime("text/plain; charset=utf-8"), ".txt", "mime plain");
+        eq(ShellUtils.extForMime("image/jpeg"), ".jpg", "mime jpeg");
+        eq(ShellUtils.extForMime(null), ".bin", "mime null");
+        eq(ShellUtils.sanitizeFilename("../../etc/passwd", "text/plain"), ".._.._etc_passwd.txt", "sanitize traversal + ext");
+        eq(ShellUtils.sanitizeFilename("a/b\\c:d*e?f\"g<h>i|j.txt", "text/plain"), "a_b_c_d_e_f_g_h_i_j.txt", "sanitize forbidden chars");
+        check(ShellUtils.sanitizeFilename("", "application/json").matches("download-\\d+\\.json"), "empty generated name");
+        check(ShellUtils.sanitizeFilename("..", "application/pdf").matches("download-\\d+\\.pdf"), "dotdot generated name");
+        eq(ShellUtils.sanitizeFilename("report", "application/pdf"), "report.pdf", "append ext when missing");
+        eq(ShellUtils.sanitizeFilename("report.json", "application/pdf"), "report.json", "keep valid ext");
+        eq(ShellUtils.sanitizeFilename("archive.v2.tar.gz", "application/gzip"), "archive.v2.tar.gz", "keep multi ext");
+        String longName = ShellUtils.sanitizeFilename("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789.json", "application/json");
+        check(longName.length() <= 180, "length bounded");
+        check(longName.endsWith(".json"), "length keeps ext");
+        System.out.println("ShellUtilsTest: " + count + " checks passed");
+    }
+}

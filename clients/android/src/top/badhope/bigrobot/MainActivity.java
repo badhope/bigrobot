@@ -7,6 +7,7 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -30,6 +31,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.util.Base64;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -54,6 +56,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -74,7 +77,6 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLException;
 
@@ -82,11 +84,10 @@ public class MainActivity extends Activity {
     private static final String PREFS = "bigrobot_console";
     private static final String KEY_SERVER = "server_url";
     private static final String KEY_RECENT = "recent_servers";
-    private static final String VERSION = "1.1.0";
+    private static final String VERSION = "1.2.0";
     private static final int MAX_RECENT = 5;
     private static final int REQUEST_FILE_CHOOSER = 1001;
     private static final int REQUEST_WRITE_PERMISSION = 1002;
-    private static final Pattern HEALTH_CODE = Pattern.compile("\"code\"\\s*:\\s*0");
 
     private SharedPreferences prefs;
     private WebView webView;
@@ -100,6 +101,7 @@ public class MainActivity extends Activity {
     private TextView refreshBtn;
     private TextView settingsBtn;
     private TextView clearSessionBtn;
+    private TextView moreBtn;
     private Button connectBtn;
     private Button testBtn;
     private Button retryBtn;
@@ -122,8 +124,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        serverUrl = normalizeUrl(prefs.getString(KEY_SERVER, ""));
-        serverHost = hostOf(serverUrl);
+        serverUrl = ShellUtils.normalizeUrl(prefs.getString(KEY_SERVER, ""));
+        serverHost = ShellUtils.hostOf(serverUrl);
 
         Window window = getWindow();
         window.setStatusBarColor(Color.parseColor("#14171B"));
@@ -147,6 +149,7 @@ public class MainActivity extends Activity {
         refreshBtn = findViewById(R.id.refreshBtn);
         settingsBtn = findViewById(R.id.settingsBtn);
         clearSessionBtn = findViewById(R.id.clearSessionBtn);
+        moreBtn = findViewById(R.id.moreBtn);
         connectBtn = findViewById(R.id.connectBtn);
         testBtn = findViewById(R.id.testBtn);
         retryBtn = findViewById(R.id.retryBtn);
@@ -443,6 +446,12 @@ public class MainActivity extends Activity {
                 confirmClearSession();
             }
         });
+        moreBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMoreMenu();
+            }
+        });
 
         registerNetworkCallback();
 
@@ -497,7 +506,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectFromInput() {
-        final String normalized = normalizeUrl(urlInput.getText().toString());
+        final String normalized = ShellUtils.normalizeUrl(urlInput.getText().toString());
         if (normalized.isEmpty()) {
             setupStatus.setTextColor(Color.parseColor("#B23B22"));
             setupStatus.setText(R.string.url_invalid);
@@ -505,7 +514,7 @@ public class MainActivity extends Activity {
         }
         boolean changed = !normalized.equals(serverUrl);
         serverUrl = normalized;
-        serverHost = hostOf(serverUrl);
+        serverHost = ShellUtils.hostOf(serverUrl);
         prefs.edit().putString(KEY_SERVER, serverUrl).apply();
         saveRecent(serverUrl);
         if (changed && webView != null) webView.clearHistory();
@@ -513,7 +522,7 @@ public class MainActivity extends Activity {
     }
 
     private void testFromInput() {
-        final String normalized = normalizeUrl(urlInput.getText().toString());
+        final String normalized = ShellUtils.normalizeUrl(urlInput.getText().toString());
         if (normalized.isEmpty()) {
             setupStatus.setTextColor(Color.parseColor("#B23B22"));
             setupStatus.setText(R.string.url_invalid);
@@ -548,7 +557,7 @@ public class MainActivity extends Activity {
                         }
                         in.close();
                     }
-                    boolean bigrobot = HEALTH_CODE.matcher(body.toString()).find();
+                    boolean bigrobot = ShellUtils.isHealthPayload(body.toString());
                     long ms = System.currentTimeMillis() - started;
                     if (code >= 200 && code < 400) {
                         okValue = true;
@@ -591,7 +600,7 @@ public class MainActivity extends Activity {
         try {
             JSONArray arr = new JSONArray(prefs.getString(KEY_RECENT, "[]"));
             for (int i = 0; i < arr.length() && list.size() < MAX_RECENT; i++) {
-                String url = normalizeUrl(arr.optString(i, ""));
+                String url = ShellUtils.normalizeUrl(arr.optString(i, ""));
                 if (!url.isEmpty() && !list.contains(url)) list.add(url);
             }
         } catch (Exception ignored) {
@@ -648,6 +657,87 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String shareableUrl() {
+        if (serverUrl.isEmpty()) return "";
+        if (webView != null && !isSetupVisible() && offlineView.getVisibility() != View.VISIBLE) {
+            String current = webView.getUrl();
+            if (current != null && (current.startsWith("http://") || current.startsWith("https://"))) return current;
+        }
+        return serverUrl;
+    }
+
+    private void shareCurrentPage() {
+        String url = shareableUrl();
+        if (url.isEmpty()) {
+            Toast.makeText(this, R.string.no_link_to_share, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, url);
+            startActivity(Intent.createChooser(send, getString(R.string.menu_share)));
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.external_missing, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void copyCurrentLink() {
+        String url = shareableUrl();
+        if (url.isEmpty()) {
+            Toast.makeText(this, R.string.no_link_to_share, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("BigRobot URL", url));
+            Toast.makeText(this, R.string.link_copied, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.no_link_to_share, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showAbout() {
+        String server = serverUrl.isEmpty() ? getString(R.string.about_server_none) : getString(R.string.about_server, serverUrl);
+        String message = getString(R.string.about_version, VERSION) + "\n"
+                + getString(R.string.about_body) + "\n\n" + server;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.about_title)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private void showMoreMenu() {
+        PopupMenu popup = new PopupMenu(this, moreBtn);
+        popup.getMenu().add(0, 1, 0, R.string.menu_share);
+        popup.getMenu().add(0, 2, 1, R.string.menu_copy_link);
+        popup.getMenu().add(0, 3, 2, R.string.menu_clear_session);
+        popup.getMenu().add(0, 4, 3, R.string.menu_about);
+        popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                switch (item.getItemId()) {
+                    case 1:
+                        shareCurrentPage();
+                        return true;
+                    case 2:
+                        copyCurrentLink();
+                        return true;
+                    case 3:
+                        confirmClearSession();
+                        return true;
+                    case 4:
+                        showAbout();
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        popup.show();
+    }
+
     private void confirmClearSession() {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.clear_session_title)
@@ -697,7 +787,7 @@ public class MainActivity extends Activity {
         }
         if (url.startsWith("http://") || url.startsWith("https://")) {
             String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
-            String filename = sanitizeFilename(guessed, mimetype);
+            String filename = ShellUtils.sanitizeFilename(guessed, mimetype);
             if (Build.VERSION.SDK_INT < 29
                     && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 pendingDownloadUrl = url;
@@ -741,7 +831,7 @@ public class MainActivity extends Activity {
         if (contentDisposition == null || contentDisposition.trim().isEmpty() || guessed.isEmpty() || "downloadfile.bin".equals(guessed)) {
             guessed = "";
         }
-        String filename = sanitizeFilename(guessed, mimetype);
+        String filename = ShellUtils.sanitizeFilename(guessed, mimetype);
         final String toastName = filename;
         String js = "(function(){var u=" + JSONObject.quote(url)
                 + ";var n=" + JSONObject.quote(filename)
@@ -755,37 +845,6 @@ public class MainActivity extends Activity {
         if (webView == null) return;
         webView.evaluateJavascript(js, null);
         Toast.makeText(this, getString(R.string.download_started, toastName), Toast.LENGTH_SHORT).show();
-    }
-
-    private static String extForMime(String mime) {
-        if (mime == null) return ".bin";
-        String m = mime.toLowerCase();
-        if (m.contains("json")) return ".json";
-        if (m.contains("pdf")) return ".pdf";
-        if (m.contains("csv")) return ".csv";
-        if (m.contains("plain")) return ".txt";
-        if (m.contains("png")) return ".png";
-        if (m.contains("jpeg") || m.contains("jpg")) return ".jpg";
-        if (m.contains("webp")) return ".webp";
-        if (m.contains("zip")) return ".zip";
-        if (m.contains("html")) return ".html";
-        return ".bin";
-    }
-
-    private static String sanitizeFilename(String raw, String mime) {
-        String name = raw == null ? "" : raw.trim();
-        name = name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1F]", "_");
-        if (name.equals("") || name.equals(".") || name.equals("..")) {
-            name = "download-" + System.currentTimeMillis() + extForMime(mime);
-        } else if (!name.contains(".")) {
-            name += extForMime(mime);
-        }
-        if (name.length() > 180) {
-            int dot = name.lastIndexOf('.');
-            String ext = dot >= 0 && name.length() - dot <= 12 ? name.substring(dot) : "";
-            name = name.substring(0, 180 - ext.length()) + ext;
-        }
-        return name;
     }
 
     private String saveBlob(String name, String mime, byte[] bytes) throws IOException {
@@ -868,7 +927,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, R.string.download_untrusted, Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    final String safeName = sanitizeFilename(name, mime);
+                    final String safeName = ShellUtils.sanitizeFilename(name, mime);
                     final String mimeType = mime == null ? "" : mime;
                     new Thread(new Runnable() {
                         @Override
@@ -990,36 +1049,6 @@ public class MainActivity extends Activity {
             offlineDetail.setText(R.string.offline_detail_default);
             webView.loadUrl(serverUrl + "/");
         }
-    }
-
-    private static String normalizeUrl(String raw) {
-        String value = raw == null ? "" : raw.trim();
-        if (value.isEmpty()) return "";
-        if (!value.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) value = "http://" + value;
-        Uri uri;
-        try {
-            uri = Uri.parse(value);
-        } catch (Exception e) {
-            return "";
-        }
-        String scheme = uri.getScheme();
-        String authority = uri.getEncodedAuthority();
-        if (scheme == null) return "";
-        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return "";
-        if (authority == null || authority.isEmpty() || authority.contains("@")) return "";
-        String host = uri.getHost();
-        if (host == null || host.isEmpty()) return "";
-        String path = uri.getEncodedPath();
-        if (path == null) path = "";
-        while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-        return scheme.toLowerCase() + "://" + authority + path;
-    }
-
-    private static String hostOf(String url) {
-        if (url == null || url.isEmpty()) return "";
-        Uri uri = Uri.parse(url);
-        String host = uri.getHost();
-        return host == null ? "" : host;
     }
 
     private void openExternal(Uri uri) {

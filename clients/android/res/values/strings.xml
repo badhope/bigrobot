@@ -42,4 +42,17 @@
     <string name="download_save_failed">保存失败：%1$s</string>
     <string name="download_unsupported">该下载链接暂不支持，请在浏览器中打开</string>
     <string name="download_untrusted">当前页面不是已连接的控制台，已拒绝保存</string>
+    <string name="menu_more">更多</string>
+    <string name="menu_share">分享当前页面</string>
+    <string name="menu_copy_link">复制当前链接</string>
+    <string name="menu_clear_session">清除登录状态与缓存</string>
+    <string name="menu_about">关于</string>
+    <string name="link_copied">已复制链接</string>
+    <string name="no_link_to_share">当前没有可分享的链接</string>
+    <string name="about_title">关于 BigRobot 控制台</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="about_body">BigRobot 控制台 Android 客户端
+控制台与机器人后端运行在服务器上，客户端不保存账号密码。</string>
+    <string name="about_server">当前服务器：%1$s</string>
+    <string name="about_server_none">尚未配置服务器</string>
 </resources>
