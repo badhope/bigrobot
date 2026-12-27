@@ -43,6 +43,7 @@ bigrobot-actions/      动作风控 / 审批 / 审计
 bigrobot-tools/        日常工具
 bigrobot-webguard/     安全抓取与搜索
 frontend-theme/        通用控制台主题模板（Signal Desk，占位数据）
+clients/               Windows 桌面端 / Android 壳客户端（通用模板）
 ```
 
 ## 安全与隐私约定
@@ -68,3 +69,7 @@ frontend-theme/        通用控制台主题模板（Signal Desk，占位数据�
 - `bigrobot-actions` / `bigrobot-relations` / `bigrobot-tools` / `bigrobot-webguard`：清理未使用导入/变量、过时命名与防御性死分支，统一文件句柄关闭，更新抓取器 UA。
 - 控制台前端：启用 `noUnusedLocals` / `noUnusedParameters`，清理全部未使用 React 默认导入与死变量，移除旧品牌 logo 与未引用的脚手架静态资源。
 - 验证：7 个插件 ruff（F/E9/B）全过，pytest 369 项全过；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。
+
+## 壳客户端（2026-12-27）
+
+`clients/` 提供两套与具体部署解耦的通用客户端壳：`desktop/` 是 Electron 桌面端，支持服务器地址配置、`/healthz` 探测与便携 exe 打包；`android/` 是零依赖原生 WebView 壳，支持首次配置服务器地址、连接测试与自签名 APK 构建。客户端只加载远程控制台，不内置账号密码、机器人逻辑或业务数据；签名证书与真实部署配置不入库。

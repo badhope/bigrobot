@@ -1,0 +1,23 @@
+appId: top.badhope.bigrobot.console
+productName: BigRobot Console
+copyright: Copyright © 2026 badhope
+asar: true
+directories:
+  output: ../release/builder
+  buildResources: assets
+files:
+  - main.cjs
+  - preload.cjs
+  - lib.cjs
+  - setup.html
+  - assets/**/*
+  - package.json
+win:
+  icon: assets/icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+  artifactName: BigRobotConsole-${version}-win-x64-portable.${ext}
+portable:
+  artifactName: BigRobotConsole-${version}-win-x64-portable.exe

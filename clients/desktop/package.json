@@ -1,0 +1,16 @@
+{
+  "name": "bigrobot-console-desktop",
+  "productName": "BigRobot Console",
+  "version": "1.0.0",
+  "description": "BigRobot 控制台 Windows 桌面客户端",
+  "main": "main.cjs",
+  "private": true,
+  "author": "badhope",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "package:win": "node scripts/package-win.mjs",
+    "dist:win": "electron-builder --config electron-builder.yml --win portable --x64"
+  }
+}
