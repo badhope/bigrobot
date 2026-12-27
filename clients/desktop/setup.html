@@ -23,34 +23,52 @@
   .signal span { width:4px; background:var(--orange); border-radius:2px; animation: pulse 1.4s infinite ease-in-out; }
   .signal span:nth-child(1){height:8px;animation-delay:0s}.signal span:nth-child(2){height:14px;animation-delay:.15s}.signal span:nth-child(3){height:10px;animation-delay:.3s}.signal span:nth-child(4){height:18px;animation-delay:.45s}
   @keyframes pulse { 0%,100%{opacity:.35;transform:scaleY(.7)} 50%{opacity:1;transform:scaleY(1)} }
-  .main { padding:44px 48px; display:flex; align-items:center; justify-content:center; }
-  .panel { width:min(620px, 100%); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:34px 36px 30px; box-shadow: 0 24px 60px rgba(24,23,20,.08); }
+  .main { padding:40px 48px; display:flex; align-items:center; justify-content:center; }
+  .panel { width:min(640px, 100%); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:32px 36px 28px; box-shadow: 0 24px 60px rgba(24,23,20,.08); }
   .eyebrow { font-size:11px; letter-spacing:.2em; color:var(--orange); font-weight:800; margin-bottom:10px; }
   h2 { font-size:26px; margin:0 0 8px; letter-spacing:-.01em; }
-  .sub { color:var(--muted); font-size:13px; line-height:1.7; margin:0 0 24px; }
-  .banner { display:none; align-items:flex-start; gap:10px; background:#fff3ee; border:1px solid #f4c4b1; color:#8f3516; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.55; margin-bottom:18px; }
+  .sub { color:var(--muted); font-size:13px; line-height:1.7; margin:0 0 20px; }
+  .banner { display:none; align-items:flex-start; gap:10px; background:#fff3ee; border:1px solid #f4c4b1; color:#8f3516; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.55; margin-bottom:16px; }
   .banner.show { display:flex; }
+  .banner strong { display:block; margin-bottom:2px; }
+  .current { display:none; font-size:12px; color:var(--teal); margin:-10px 0 14px; line-height:1.6; }
+  .current.show { display:block; }
   label { display:block; font-size:12px; font-weight:700; letter-spacing:.05em; margin-bottom:8px; }
   .url-row { display:flex; gap:10px; }
-  input { flex:1; height:46px; border:1px solid #cfc8bb; border-radius:9px; background:#fff; padding:0 14px; font-size:14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:var(--ink); outline:none; }
+  input { flex:1; min-width:0; height:46px; border:1px solid #cfc8bb; border-radius:9px; background:#fff; padding:0 14px; font-size:14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color:var(--ink); outline:none; }
   input:focus { border-color:var(--orange); box-shadow:0 0 0 3px rgba(238,90,42,.13); }
   button { border:0; border-radius:9px; height:46px; padding:0 18px; font-weight:700; font-size:14px; cursor:pointer; transition: transform .08s, opacity .15s, background .15s; white-space:nowrap; }
   button:active { transform: translateY(1px); }
   button:disabled { opacity:.55; cursor:default; }
   .btn-ghost { background:#ebe6dc; color:#3f3b34; }
+  .btn-ghost:hover { background:#e2dcd0; }
   .btn-primary { background:var(--orange); color:#fff; }
   .btn-primary:hover { background:#dc4e21; }
+  .recents { display:none; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .recents.show { display:flex; }
+  .recent-label { width:100%; font-size:11px; color:var(--muted); letter-spacing:.06em; margin-bottom:-2px; }
+  .chip-btn { height:30px; padding:0 11px; border:1px solid #d8d1c5; background:#fff; border-radius:999px; font-size:12px; font-weight:600; color:#5f5a51; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+  .chip-btn:hover { border-color:var(--orange); color:#8f3516; }
   .status { min-height:24px; margin-top:14px; font-size:13px; line-height:1.55; color:var(--muted); }
   .status.ok { color:#1e7c68; }
   .status.bad { color:#b23b22; }
-  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:22px; }
-  .tips { margin-top:26px; padding-top:20px; border-top:1px dashed #d8d1c5; font-size:12px; color:var(--muted); line-height:1.75; }
+  .diag { display:none; margin-top:12px; border:1px solid #e0d9cd; border-radius:10px; background:#fff; padding:12px 14px; }
+  .diag.show { display:block; }
+  .diag-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+  .diag-title { font-size:11px; font-weight:800; letter-spacing:.12em; color:var(--muted); }
+  .copy-btn { height:28px; padding:0 10px; font-size:12px; background:#f1ece3; color:#4e4a43; border-radius:7px; }
+  .copy-btn:hover { background:#e8e1d5; }
+  .diag dl { display:grid; grid-template-columns: 88px 1fr; gap:5px 10px; margin:0; font-size:12px; line-height:1.5; }
+  .diag dt { color:var(--muted); }
+  .diag dd { margin:0; color:#36332e; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; word-break:break-all; }
+  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
+  .tips { margin-top:22px; padding-top:18px; border-top:1px dashed #d8d1c5; font-size:12px; color:var(--muted); line-height:1.75; }
   .tips b { color:#3d3a34; }
   .tips code { background:#ede8de; border-radius:4px; padding:1px 5px; font-family: ui-monospace, Consolas, monospace; font-size:11.5px; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   .chip { border:1px solid #d8d1c5; background:#fff; border-radius:999px; padding:4px 10px; font-size:11.5px; color:#5f5a51; }
   .foot { margin-top:18px; display:flex; justify-content:space-between; color:#9a9489; font-size:11px; }
-  @media (max-width: 900px) { body{grid-template-columns:1fr} .poster{display:none} .main{padding:24px 16px} .panel{padding:26px 20px} .url-row{flex-direction:column} .actions{flex-direction:column-reverse} button{width:100%} }
+  @media (max-width: 900px) { body{grid-template-columns:1fr} .poster{display:none} .main{padding:24px 16px} .panel{padding:26px 20px} .url-row{flex-direction:column} .actions{flex-direction:column-reverse} .actions button{width:100%} }
 </style>
 </head>
 <body>
@@ -59,22 +77,38 @@
   <div class="headline">
     <div class="kicker">SELF-HOSTED CONSOLE CLIENT</div>
     <h1>接入你的<br><em>指挥台</em>。</h1>
-    <p>这是 BigRobot 控制台的 Windows 桌面客户端。填入可访问的控制台地址，即可管理机器人、插件、会话与监控；本应用不在本地保存账号密码。</p>
+    <p>这是 BigRobot 控制台的桌面客户端。填入可访问的控制台地址，即可管理机器人、插件、会话与监控；本应用不在本地保存账号密码，连接诊断和最近地址只保存在本机。</p>
   </div>
-  <div class="poster-foot"><div class="signal"><span></span><span></span><span></span><span></span></div><div>桌面端 v1.0.0</div></div>
+  <div class="poster-foot"><div class="signal"><span></span><span></span><span></span><span></span></div><div id="posterVer">桌面端</div></div>
 </aside>
 <main class="main">
   <section class="panel" aria-label="连接控制台">
     <div class="eyebrow">CONNECTION</div>
     <h2>连接 BigRobot 控制台</h2>
-    <p class="sub">输入 LangBot / BigRobot 控制台根地址。支持局域网、端口转发或反向代理后的 HTTP/HTTPS 地址。</p>
+    <p class="sub">输入 LangBot / BigRobot 控制台根地址。支持局域网、端口转发或反向代理后的 HTTP/HTTPS 地址；可一键测试健康状态并查看诊断信息。</p>
     <div id="banner" class="banner" role="alert"></div>
+    <div id="current" class="current"></div>
     <label for="url">控制台地址</label>
     <div class="url-row">
       <input id="url" type="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:5300">
       <button id="test" class="btn-ghost" type="button">测试连接</button>
     </div>
+    <div id="recents" class="recents" aria-label="最近使用的地址"></div>
     <div id="status" class="status" aria-live="polite">填写地址后点「测试连接」或直接进入。</div>
+    <div id="diag" class="diag" aria-live="polite">
+      <div class="diag-head">
+        <span class="diag-title">连接诊断</span>
+        <button id="copyDiag" class="copy-btn" type="button">复制诊断</button>
+      </div>
+      <dl>
+        <dt>目标地址</dt><dd id="diagUrl">—</dd>
+        <dt>健康检查</dt><dd id="diagHealth">—</dd>
+        <dt>HTTP 状态</dt><dd id="diagStatus">—</dd>
+        <dt>响应耗时</dt><dd id="diagLatency">—</dd>
+        <dt>服务识别</dt><dd id="diagIdentity">—</dd>
+        <dt>检测时间</dt><dd id="diagTime">—</dd>
+      </dl>
+    </div>
     <div class="actions">
       <button id="save" class="btn-primary" type="button">保存并进入控制台</button>
     </div>
@@ -82,8 +116,8 @@
       <b>连接提示</b><br>
       · 默认本机地址：<code>http://127.0.0.1:5300</code>。如果控制台部署在远端，可先在 Windows 建立 SSH 端口转发：<code>ssh -L 5300:127.0.0.1:5300 用户名@服务器</code>。<br>
       · 也可以填写已配置好的 HTTPS 反向代理地址；本应用会以整页方式加载控制台，登录与接口请求同源，不需要跨域配置。<br>
-      · 快捷键：<code>Ctrl + ,</code> 打开本页 · <code>F5</code> 刷新 · <code>Alt + ←/→</code> 前进后退。
-      <div class="chips"><span class="chip">同源会话</span><span class="chip">不保存密码</span><span class="chip">支持 HTTPS</span><span class="chip">便携免安装</span></div>
+      · 快捷键：<code>Ctrl + ,</code> 打开本页 · <code>F5</code> 刷新 · <code>Ctrl + Shift + R</code> 强制重连 · <code>Alt + ←/→</code> 前进后退。
+      <div class="chips"><span class="chip">同源会话</span><span class="chip">不保存密码</span><span class="chip">支持 HTTPS</span><span class="chip">托盘常驻</span><span class="chip">断线监控</span><span class="chip">便携免安装</span></div>
     </div>
     <div class="foot"><span>BigRobot Console · badhope</span><span id="ver"></span></div>
   </section>
@@ -96,61 +130,139 @@
   const saveBtn = $('save');
   const statusEl = $('status');
   const banner = $('banner');
+  const currentEl = $('current');
+  const recentsEl = $('recents');
+  const diagEl = $('diag');
+  const copyBtn = $('copyDiag');
   const api = window.bigrobotDesktop;
   const params = new URLSearchParams(location.search);
   const offline = params.get('offline') === '1';
+  const offlineReason = params.get('reason') || '';
+  let lastDiag = null;
+  let lastSaveLabel = '保存并进入控制台';
 
   function setStatus(text, kind) {
     statusEl.textContent = text;
     statusEl.className = 'status' + (kind ? ' ' + kind : '');
   }
-  function showBanner(text) {
-    banner.textContent = text;
+  function showBanner(title, text) {
+    banner.textContent = '';
+    const strong = document.createElement('strong');
+    strong.textContent = title;
+    const span = document.createElement('span');
+    span.textContent = text;
+    banner.appendChild(strong);
+    banner.appendChild(span);
     banner.classList.add('show');
   }
   function setBusy(busy) {
     testBtn.disabled = busy;
     saveBtn.disabled = busy;
     testBtn.textContent = busy ? '测试中…' : '测试连接';
-    saveBtn.textContent = busy ? '连接中…' : '保存并进入控制台';
+    saveBtn.textContent = busy ? '连接中…' : lastSaveLabel;
+  }
+
+  function renderRecents(list, currentUrl) {
+    recentsEl.textContent = '';
+    const items = Array.isArray(list) ? list.filter((u) => typeof u === 'string' && u) : [];
+    if (!items.length) {
+      recentsEl.classList.remove('show');
+      return;
+    }
+    const label = document.createElement('div');
+    label.className = 'recent-label';
+    label.textContent = '最近使用的地址（点击填入）';
+    recentsEl.appendChild(label);
+    items.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip-btn';
+      btn.textContent = item + (item === currentUrl ? ' · 当前' : '');
+      btn.title = item;
+      btn.addEventListener('click', () => {
+        urlInput.value = item;
+        urlInput.focus();
+        setStatus('已填入最近地址，点「测试连接」或直接进入。', '');
+      });
+      recentsEl.appendChild(btn);
+    });
+    recentsEl.classList.add('show');
+  }
+
+  function renderDiag(url, res) {
+    const time = new Date().toLocaleString('zh-CN', { hour12: false });
+    lastDiag = {
+      url: res && res.url ? res.url : url,
+      health: res && res.ok ? '可用' : '不可用',
+      status: res && res.status ? 'HTTP ' + res.status : '无响应',
+      latency: res && typeof res.latencyMs === 'number' ? res.latencyMs + ' ms' : '—',
+      identity: res ? (res.bigrobot ? '已识别为 BigRobot 健康检查' : '未识别为 BigRobot') : '—',
+      message: res && res.message ? res.message : (offlineReason || '—'),
+      time,
+    };
+    $('diagUrl').textContent = lastDiag.url;
+    $('diagHealth').textContent = lastDiag.health;
+    $('diagStatus').textContent = lastDiag.status;
+    $('diagLatency').textContent = lastDiag.latency;
+    $('diagIdentity').textContent = lastDiag.identity;
+    $('diagTime').textContent = lastDiag.time;
+    diagEl.classList.add('show');
   }
 
   async function init() {
     if (!api) {
-      showBanner('桌面桥接未加载：请通过 BigRobotConsole.exe 启动本应用。');
+      showBanner('桌面桥接未加载', '请通过 BigRobotConsole.exe 启动本应用。');
       setStatus('未检测到桌面环境。', 'bad');
       testBtn.disabled = saveBtn.disabled = true;
       return;
     }
-    $('ver').textContent = 'v' + (api.appVersion || '1.0.0');
-    if (offline) showBanner('无法连接上次的服务器。请检查服务是否启动、地址是否正确，或重新测试连接。');
+    const ver = api.appVersion || '1.1.0';
+    $('ver').textContent = 'v' + ver;
+    $('posterVer').textContent = '桌面端 v' + ver;
+    if (offline) {
+      lastSaveLabel = '重新连接并进入';
+      saveBtn.textContent = lastSaveLabel;
+      showBanner('上次连接失败' + (offlineReason ? '：' + offlineReason : ''), '请检查服务是否启动、地址是否正确或本地端口转发是否开启；也可以直接测试连接。');
+    }
     try {
       const cfg = await api.getConfig();
       urlInput.value = cfg.serverUrl || 'http://127.0.0.1:5300';
-      if (cfg.serverUrl) setStatus('已载入上次保存的地址。', '');
+      renderRecents(cfg.recentServers, cfg.serverUrl);
+      if (cfg.currentUrl && cfg.connection && cfg.connection.state === 'online') {
+        currentEl.textContent = '当前已连接：' + cfg.currentUrl + (cfg.connection.latencyMs ? ' · ' + cfg.connection.latencyMs + ' ms' : '');
+        currentEl.classList.add('show');
+      }
+      if (cfg.serverUrl) setStatus(offline ? '正在自动检测上次保存的地址…' : '已载入上次保存的地址。', '');
     } catch {
       urlInput.value = 'http://127.0.0.1:5300';
     }
     urlInput.focus();
     urlInput.select();
+    if (offline) await testConnection({ silent: true });
   }
 
-  async function testConnection() {
+  async function testConnection(options = {}) {
     if (!api) return;
     const value = urlInput.value.trim();
     if (!value) { setStatus('请先填写控制台地址。', 'bad'); return; }
-    setBusy(true);
+    if (!options.silent) setBusy(true);
     try {
       const res = await api.testServer(value);
-      if (res.ok) {
-        setStatus(res.message + (res.bigrobot ? ' · 可以进入控制台。' : ' · 仍可保存并在打开后确认。'), res.bigrobot ? 'ok' : '');
+      renderDiag(value, res);
+      if (res.ok && res.bigrobot) {
+        setStatus(res.message + ' · 可以进入控制台。', 'ok');
+        if (offline) showBanner('健康检查已通过', '连接已恢复，点击「重新连接并进入」打开控制台。');
+      } else if (res.ok) {
+        setStatus(res.message + ' · 仍可保存并在打开后确认。', '');
       } else {
         setStatus(res.message || '连接失败', 'bad');
       }
     } catch (e) {
-      setStatus('测试失败：' + (e && e.message ? e.message : '未知错误'), 'bad');
+      const message = '测试失败：' + (e && e.message ? e.message : '未知错误');
+      renderDiag(value, { ok: false, status: 0, bigrobot: false, message });
+      setStatus(message, 'bad');
     } finally {
-      setBusy(false);
+      if (!options.silent) setBusy(false);
     }
   }
 
@@ -173,8 +285,30 @@
     }
   }
 
-  testBtn.addEventListener('click', testConnection);
+  async function copyDiagnostics() {
+    if (!api) return;
+    const lines = [
+      'BigRobot Console v' + (api.appVersion || '1.1.0'),
+      '目标地址: ' + urlInput.value.trim(),
+      '健康检查: ' + (lastDiag ? lastDiag.health : '未测试'),
+      'HTTP 状态: ' + (lastDiag ? lastDiag.status : '—'),
+      '响应耗时: ' + (lastDiag ? lastDiag.latency : '—'),
+      '服务识别: ' + (lastDiag ? lastDiag.identity : '—'),
+      '结果说明: ' + (lastDiag ? lastDiag.message : '—'),
+      '检测时间: ' + (lastDiag ? lastDiag.time : new Date().toLocaleString('zh-CN', { hour12: false })),
+    ];
+    try {
+      await api.copyText(lines.join('\n'));
+      copyBtn.textContent = '已复制';
+      setTimeout(() => { copyBtn.textContent = '复制诊断'; }, 1600);
+    } catch {
+      setStatus('复制诊断失败。', 'bad');
+    }
+  }
+
+  testBtn.addEventListener('click', () => testConnection());
   saveBtn.addEventListener('click', saveAndEnter);
+  copyBtn.addEventListener('click', copyDiagnostics);
   urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveAndEnter(); });
   init();
 })();

@@ -1,9 +1,29 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, shell, screen, session, dialog } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  Notification,
+  clipboard,
+  ipcMain,
+  shell,
+  screen,
+  session,
+  dialog,
+  nativeImage,
+} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { normalizeServerUrl, consoleUrl, sameOrigin, loadConfig, saveConfig, probeServer } = require('./lib.cjs');
+const {
+  normalizeServerUrl,
+  consoleUrl,
+  sameOrigin,
+  loadConfig,
+  saveConfig,
+  probeServer,
+} = require('./lib.cjs');
 
 const APP_NAME = 'BigRobot Console';
 const APP_ID = 'top.badhope.bigrobot.console';
@@ -11,10 +31,32 @@ const APP_VERSION = app.getVersion();
 const SETUP_PAGE = path.join(__dirname, 'setup.html');
 const ICON_PNG = path.join(__dirname, 'assets', 'icon.png');
 const ICON_ICO = path.join(__dirname, 'assets', 'icon.ico');
+const HEALTH_INTERVAL_MS = 60000;
+const HEALTH_FIRST_DELAY_MS = 6000;
 
 let mainWindow = null;
+let tray = null;
 let currentServerUrl = '';
 let settingsOpen = false;
+let isQuitting = false;
+let healthInterval = null;
+let healthKickoff = null;
+let healthBusy = false;
+let healthFailNotified = false;
+let crashReloads = [];
+let lastDownload = null;
+let connection = {
+  state: 'idle',
+  ok: false,
+  latencyMs: 0,
+  message: '',
+  checkedAt: '',
+  serverUrl: '',
+};
+
+function nowIso() {
+  return new Date().toISOString();
+}
 
 function configFile() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -25,29 +67,35 @@ function stateFile() {
 }
 
 function readWindowState() {
+  const fallback = { bounds: { width: 1360, height: 880 }, maximized: false };
   try {
     const raw = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
-    const state = {
-      width: Number(raw.width) || 1360,
-      height: Number(raw.height) || 880,
-      x: Number.isFinite(raw.x) ? raw.x : undefined,
-      y: Number.isFinite(raw.y) ? raw.y : undefined,
+    const b = raw && raw.bounds;
+    if (!b || typeof b !== 'object') return fallback;
+    const bounds = {
+      width: Math.max(1024, Math.min(Number(b.width) || 1360, 3840)),
+      height: Math.max(680, Math.min(Number(b.height) || 880, 2160)),
+      x: Number.isFinite(b.x) ? b.x : undefined,
+      y: Number.isFinite(b.y) ? b.y : undefined,
     };
-    state.width = Math.max(1024, Math.min(state.width, 3840));
-    state.height = Math.max(680, Math.min(state.height, 2160));
-    if (Number.isFinite(state.x) && Number.isFinite(state.y)) {
+    if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
       const visible = screen.getAllDisplays().some((d) => {
         const a = d.workArea;
-        return state.x < a.x + a.width - 80 && state.x + state.width > a.x + 80 && state.y < a.y + a.height - 80 && state.y + state.height > a.y + 80;
+        return (
+          bounds.x < a.x + a.width - 80 &&
+          bounds.x + b.width > a.x + 80 &&
+          bounds.y < a.y + a.height - 80 &&
+          bounds.y + b.height > a.y + 80
+        );
       });
       if (!visible) {
-        state.x = undefined;
-        state.y = undefined;
+        bounds.x = undefined;
+        bounds.y = undefined;
       }
     }
-    return state;
+    return { bounds, maximized: Boolean(raw.maximized) };
   } catch {
-    return {};
+    return fallback;
   }
 }
 
@@ -55,7 +103,11 @@ function saveWindowState() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(stateFile(), JSON.stringify(mainWindow.getBounds()), 'utf8');
+    const state = {
+      bounds: mainWindow.getNormalBounds(),
+      maximized: mainWindow.isMaximized(),
+    };
+    fs.writeFileSync(stateFile(), JSON.stringify(state), 'utf8');
   } catch {
     // 窗口状态写失败不影响使用
   }
@@ -72,23 +124,22 @@ function openExternal(url) {
   shell.openExternal(u.toString()).catch(() => {});
 }
 
-function showSetup({ offline = false } = {}) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  settingsOpen = true;
-  const query = offline ? { offline: '1' } : {};
-  mainWindow.webContents.loadFile(SETUP_PAGE, { query }).catch(() => {});
+function notify(title, body, onClick) {
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, silent: false });
+    if (typeof onClick === 'function') n.on('click', onClick);
+    n.show();
+  } catch {
+    // 系统通知不可用时静默跳过
+  }
 }
 
-function loadConsole(base) {
+function showWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const url = consoleUrl(base);
-  if (!url) {
-    showSetup();
-    return;
-  }
-  settingsOpen = false;
-  currentServerUrl = normalizeServerUrl(base);
-  mainWindow.webContents.loadURL(url).catch(() => {});
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
 }
 
 function isSetupPage(urlString) {
@@ -100,13 +151,213 @@ function isSetupPage(urlString) {
   }
 }
 
+function isOfflineSetupOpen() {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const url = mainWindow.webContents.getURL();
+  if (!isSetupPage(url)) return false;
+  try {
+    return new URL(url).searchParams.get('offline') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function connectionLabel() {
+  if (connection.state === 'online') {
+    return `● 已连接${connection.latencyMs ? ' · ' + connection.latencyMs + ' ms' : ''}`;
+  }
+  if (connection.state === 'offline') return '○ 无法连接';
+  if (connection.state === 'connecting') return '◌ 正在连接…';
+  return '○ 未连接';
+}
+
+function updateTray() {
+  if (!tray) return;
+  const cfg = loadConfig(configFile());
+  const statusLabel = connectionLabel();
+  tray.setToolTip(`${APP_NAME} · ${statusLabel}`);
+  const detail = [currentServerUrl || '尚未配置服务器', connection.message].filter(Boolean).join(' · ');
+  const menu = Menu.buildFromTemplate([
+    { label: statusLabel, enabled: false },
+    { label: detail || '未连接', enabled: false, toolTip: detail },
+    { type: 'separator' },
+    { label: '打开控制台', click: showWindow },
+    {
+      label: '重新连接',
+      enabled: Boolean(currentServerUrl),
+      click: () => {
+        showWindow();
+        if (currentServerUrl) loadConsole(currentServerUrl);
+      },
+    },
+    {
+      label: '服务器设置…',
+      click: () => {
+        showWindow();
+        showSetup();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '后台监控服务器状态',
+      type: 'checkbox',
+      checked: cfg.healthMonitor,
+      click: (item) => {
+        saveConfig(configFile(), { healthMonitor: item.checked });
+        if (item.checked) startHealthMonitor();
+        else stopHealthMonitor();
+        setTimeout(updateTray, 30);
+      },
+    },
+    {
+      label: '关闭窗口时最小化到托盘',
+      type: 'checkbox',
+      checked: cfg.closeToTray,
+      click: (item) => {
+        saveConfig(configFile(), { closeToTray: item.checked });
+        setTimeout(updateTray, 30);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createTray() {
+  try {
+    const iconPath = process.platform === 'win32' ? ICON_ICO : ICON_PNG;
+    const icon = nativeImage.createFromPath(iconPath);
+    tray = new Tray(icon.isEmpty() ? ICON_PNG : icon);
+    tray.on('double-click', showWindow);
+    tray.on('click', () => {
+      if (process.platform === 'darwin') showWindow();
+    });
+    updateTray();
+  } catch {
+    tray = null;
+  }
+}
+
+function showSetup({ offline = false, reason = '' } = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  settingsOpen = true;
+  const query = {};
+  if (offline) query.offline = '1';
+  if (reason) query.reason = reason;
+  mainWindow.webContents.loadFile(SETUP_PAGE, { query }).catch(() => {});
+}
+
+function setConnection(next) {
+  connection = { ...connection, ...next, checkedAt: nowIso() };
+  updateTray();
+}
+
+function markOnline(latencyMs, message) {
+  const wasNotifiedOffline = healthFailNotified;
+  healthFailNotified = false;
+  setConnection({
+    state: 'online',
+    ok: true,
+    latencyMs: Number(latencyMs) || connection.latencyMs || 0,
+    message: message || '控制台已加载',
+    serverUrl: currentServerUrl,
+  });
+  if (wasNotifiedOffline) {
+    notify('BigRobot 连接已恢复', `${currentServerUrl} 已恢复连接`);
+  }
+}
+
+function markOffline(message) {
+  setConnection({
+    state: 'offline',
+    ok: false,
+    message: message || '无法连接控制台',
+    serverUrl: currentServerUrl,
+  });
+}
+
+function applyProbeResult(res) {
+  if (res.ok && res.bigrobot) markOnline(res.latencyMs, res.message);
+  else markOffline(res.message || '服务不可用');
+}
+
+function stopHealthMonitor() {
+  if (healthInterval) clearInterval(healthInterval);
+  if (healthKickoff) clearTimeout(healthKickoff);
+  healthInterval = null;
+  healthKickoff = null;
+}
+
+async function runHealthCheck() {
+  if (healthBusy) return;
+  const base = currentServerUrl;
+  if (!base) return;
+  const cfg = loadConfig(configFile());
+  if (!cfg.healthMonitor) {
+    stopHealthMonitor();
+    return;
+  }
+  healthBusy = true;
+  const res = await probeServer(base, 4000);
+  healthBusy = false;
+  if (base !== currentServerUrl) return;
+  if (res.ok && res.bigrobot) {
+    const wasOffline = connection.state === 'offline' || connection.state === 'idle';
+    const hadFailNotice = healthFailNotified;
+    markOnline(res.latencyMs, res.message);
+    if (hadFailNotice || (wasOffline && isOfflineSetupOpen())) {
+      if (isOfflineSetupOpen()) loadConsole(base);
+    }
+  } else {
+    const wasOnline = connection.state === 'online';
+    markOffline(res.message || '服务不可用');
+    if (wasOnline && !healthFailNotified) {
+      healthFailNotified = true;
+      notify('BigRobot 控制台连接中断', res.message || '服务暂时不可用', () => {
+        showWindow();
+      });
+    }
+  }
+}
+
+function startHealthMonitor() {
+  stopHealthMonitor();
+  if (!currentServerUrl) return;
+  const cfg = loadConfig(configFile());
+  if (!cfg.healthMonitor) return;
+  healthKickoff = setTimeout(runHealthCheck, HEALTH_FIRST_DELAY_MS);
+  healthInterval = setInterval(runHealthCheck, HEALTH_INTERVAL_MS);
+}
+
+function loadConsole(base) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const normalized = normalizeServerUrl(base);
+  const url = consoleUrl(normalized);
+  if (!url) {
+    showSetup();
+    return;
+  }
+  settingsOpen = false;
+  currentServerUrl = normalized;
+  setConnection({ state: 'connecting', ok: false, latencyMs: 0, message: '正在连接…', serverUrl: normalized });
+  mainWindow.webContents.loadURL(url).catch(() => {});
+  startHealthMonitor();
+}
+
 function createWindow() {
   const saved = readWindowState();
   const win = new BrowserWindow({
-    width: saved.width,
-    height: saved.height,
-    x: saved.x,
-    y: saved.y,
+    width: saved.bounds.width,
+    height: saved.bounds.height,
+    x: saved.bounds.x,
+    y: saved.bounds.y,
     minWidth: 1024,
     minHeight: 680,
     show: false,
@@ -125,10 +376,38 @@ function createWindow() {
   });
   mainWindow = win;
 
-  win.once('ready-to-show', () => win.show());
-  win.on('close', saveWindowState);
+  win.once('ready-to-show', () => {
+    if (saved.maximized) win.maximize();
+    win.show();
+  });
+
+  win.on('close', (event) => {
+    saveWindowState();
+    const cfg = loadConfig(configFile());
+    if (!isQuitting && cfg.closeToTray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+  });
+
+  win.on('unresponsive', async () => {
+    if (win.isDestroyed()) return;
+    const opts = {
+      type: 'warning',
+      title: APP_NAME,
+      message: '控制台页面暂时没有响应',
+      detail: '可以继续等待，或重新加载页面。',
+      buttons: ['继续等待', '重新加载'],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    const result = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showMessageBox(mainWindow, opts)
+      : await dialog.showMessageBox(opts);
+    if (result.response === 1 && !win.isDestroyed()) win.webContents.reloadIgnoringCache();
   });
 
   // 去掉 Electron 标识，避免部分反代/风控页误判。
@@ -153,12 +432,53 @@ function createWindow() {
   win.webContents.on('will-navigate', guardNavigation);
   win.webContents.on('will-redirect', guardNavigation);
 
-  win.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+  win.webContents.on('did-finish-load', () => {
+    const url = win.webContents.getURL();
+    if (isSetupPage(url)) return;
+    if (currentServerUrl && sameOrigin(url, consoleUrl(currentServerUrl))) {
+      settingsOpen = false;
+      crashReloads = [];
+      if (connection.state !== 'online') markOnline(connection.latencyMs, '控制台已加载');
+      else setConnection({ state: 'online', ok: true, message: '控制台已加载', serverUrl: currentServerUrl });
+    }
+  });
+
+  win.webContents.on('did-navigate', (_event, url, httpResponseCode) => {
+    if (isSetupPage(url)) return;
+    if (!currentServerUrl || !sameOrigin(url, consoleUrl(currentServerUrl))) return;
+    if (httpResponseCode >= 500) {
+      const reason = `服务器返回 HTTP ${httpResponseCode}`;
+      markOffline(reason);
+      showSetup({ offline: true, reason });
+    }
+  });
+
+  win.webContents.on('did-fail-load', (_event, errorCode, desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3 || !validatedURL) return;
     if (isSetupPage(validatedURL)) return;
     if (currentServerUrl && sameOrigin(validatedURL, consoleUrl(currentServerUrl))) {
-      showSetup({ offline: true });
+      const reason = `${desc || '无法加载页面'}（${errorCode}）`;
+      markOffline(reason);
+      showSetup({ offline: true, reason });
     }
+  });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (!details || details.reason === 'clean-exit') return;
+    const now = Date.now();
+    crashReloads = crashReloads.filter((t) => now - t < 60000);
+    crashReloads.push(now);
+    if (crashReloads.length > 3) {
+      notify('控制台页面连续崩溃', '请在托盘菜单重新连接或检查服务器');
+      showSetup({ offline: true, reason: `渲染进程退出：${details.reason}` });
+      return;
+    }
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      if (currentServerUrl && !isSetupPage(win.webContents.getURL())) {
+        win.webContents.reloadIgnoringCache();
+      }
+    }, 800);
   });
 
   win.webContents.on('before-input-event', (event, input) => {
@@ -167,7 +487,8 @@ function createWindow() {
     const ctrl = input.control || input.meta;
     if (key === 'f5' || (ctrl && key === 'r')) {
       event.preventDefault();
-      win.webContents.reload();
+      if (input.shift) win.webContents.reloadIgnoringCache();
+      else win.webContents.reload();
     } else if (ctrl && key === ',') {
       event.preventDefault();
       showSetup();
@@ -185,40 +506,108 @@ function createWindow() {
   else showSetup();
 }
 
+function getMainWindow() {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+}
+
+async function withWindowMessageBox(options) {
+  const win = getMainWindow();
+  return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+}
+
+function clearLocalData() {
+  withWindowMessageBox({
+    type: 'warning',
+    title: APP_NAME,
+    message: '清除本地会话与缓存？',
+    detail: '会退出当前登录并清空本机保存的 Cookie、本地存储和页面缓存；服务器地址会保留。',
+    buttons: ['取消', '清除本地会话与缓存'],
+    defaultId: 0,
+    cancelId: 0,
+  }).then(async (result) => {
+    if (result.response !== 1) return;
+    try {
+      await session.defaultSession.clearStorageData();
+      await session.defaultSession.clearCache();
+      notify('已清除本地会话与缓存', '请重新登录控制台');
+      if (currentServerUrl) loadConsole(currentServerUrl);
+      else showSetup();
+    } catch (err) {
+      notify('清除失败', err && err.message ? err.message : '未知错误');
+    }
+  }).catch(() => {});
+}
+
 function buildMenu() {
   const template = [
     {
       label: 'BigRobot',
       submenu: [
         { label: '服务器设置…', accelerator: 'CmdOrCtrl+,', click: () => showSetup() },
+        {
+          label: '重新连接',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => {
+            const base = currentServerUrl || loadConfig(configFile()).serverUrl;
+            if (base) loadConsole(base);
+            else showSetup();
+          },
+        },
+        { label: '清除本地会话与缓存…', click: clearLocalData },
         { type: 'separator' },
-        { label: '关于 BigRobot Console', click: () => {
-          dialog.showMessageBox(mainWindow, {
-            type: 'info',
-            title: '关于 BigRobot Console',
-            message: 'BigRobot Console',
-            detail: `版本 ${APP_VERSION}\nBigRobot 控制台桌面客户端\n当前连接：${currentServerUrl || '未连接'}\n\n支持配置任意可访问的 BigRobot 控制台地址。`,
-          }).catch(() => {});
-        } },
+        {
+          label: '关于 BigRobot Console',
+          click: () => {
+            withWindowMessageBox({
+              type: 'info',
+              title: '关于 BigRobot Console',
+              message: 'BigRobot Console',
+              detail: `版本 ${APP_VERSION}\nBigRobot 控制台桌面客户端\n当前连接：${currentServerUrl || '未连接'}\n连接状态：${connectionLabel()}${connection.message ? ' · ' + connection.message : ''}\n\n支持配置任意可访问的 BigRobot 控制台地址。`,
+            }).catch(() => {});
+          },
+        },
         { type: 'separator' },
         { role: 'quit', label: '退出' },
       ],
     },
     {
+      label: '连接',
+      submenu: [
+        { label: '服务器设置…', click: () => showSetup() },
+        {
+          label: '返回控制台',
+          click: () => {
+            if (currentServerUrl) loadConsole(currentServerUrl);
+          },
+        },
+        { label: '重新连接', click: () => { if (currentServerUrl) loadConsole(currentServerUrl); } },
+        { type: 'separator' },
+        { label: '清除本地会话与缓存…', click: clearLocalData },
+      ],
+    },
+    {
       label: '导航',
       submenu: [
-        { label: '后退', accelerator: 'Alt+Left', click: () => {
-          const h = mainWindow && mainWindow.webContents.navigationHistory;
-          if (h && h.canGoBack()) h.goBack();
-        } },
-        { label: '前进', accelerator: 'Alt+Right', click: () => {
-          const h = mainWindow && mainWindow.webContents.navigationHistory;
-          if (h && h.canGoForward()) h.goForward();
-        } },
+        {
+          label: '后退',
+          accelerator: 'Alt+Left',
+          click: () => {
+            const h = mainWindow && mainWindow.webContents.navigationHistory;
+            if (h && h.canGoBack()) h.goBack();
+          },
+        },
+        {
+          label: '前进',
+          accelerator: 'Alt+Right',
+          click: () => {
+            const h = mainWindow && mainWindow.webContents.navigationHistory;
+            if (h && h.canGoForward()) h.goForward();
+          },
+        },
         { label: '刷新', accelerator: 'F5', click: () => mainWindow && mainWindow.webContents.reload() },
         { type: 'separator' },
         { label: '返回控制台', click: () => { if (currentServerUrl) loadConsole(currentServerUrl); } },
-        { label: '服务器设置…', click: () => showSetup() },
+        { label: '打开服务器设置…', click: () => showSetup() },
       ],
     },
     {
@@ -237,38 +626,94 @@ function buildMenu() {
       submenu: [
         { label: '打开配置目录', click: () => shell.openPath(app.getPath('userData')).catch(() => {}) },
         { label: '打开日志目录', click: () => shell.openPath(app.getPath('logs')).catch(() => {}) },
+        { label: '打开下载目录', click: () => shell.openPath(app.getPath('downloads')).catch(() => {}) },
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function registerDownloadHandler() {
+  session.defaultSession.on('will-download', (_event, item) => {
+    const filename = item.getFilename();
+    item.once('done', (_e, state) => {
+      if (state === 'completed') {
+        lastDownload = { filename, path: item.getSavePath(), at: nowIso() };
+        notify('下载完成', filename, () => {
+          if (lastDownload && lastDownload.path) shell.showItemInFolder(lastDownload.path);
+        });
+        updateTray();
+      } else if (state === 'interrupted') {
+        notify('下载失败', filename);
+      }
+    });
+  });
+}
+
 function registerIpc() {
   ipcMain.handle('desktop:get-config', () => {
     const cfg = loadConfig(configFile());
-    return { ...cfg, connected: Boolean(currentServerUrl), currentUrl: currentServerUrl, version: APP_VERSION };
+    return {
+      ...cfg,
+      connected: Boolean(currentServerUrl),
+      currentUrl: currentServerUrl,
+      version: APP_VERSION,
+      platform: process.platform,
+      connection: { ...connection, serverUrl: connection.serverUrl || currentServerUrl },
+      lastDownload,
+    };
   });
-  ipcMain.handle('desktop:test-server', async (_event, url) => probeServer(url));
+
+  ipcMain.handle('desktop:test-server', async (_event, url) => {
+    const res = await probeServer(url);
+    const normalized = normalizeServerUrl(url);
+    if (normalized && currentServerUrl && normalized === currentServerUrl) {
+      applyProbeResult(res);
+    }
+    return res;
+  });
+
   ipcMain.handle('desktop:save-server', async (_event, url) => {
     const normalized = normalizeServerUrl(url);
     if (!normalized) return { ok: false, message: '地址格式不正确，需要 http:// 或 https:// 开头的完整地址' };
-    saveConfig(configFile(), { serverUrl: normalized });
+    const cfg = saveConfig(configFile(), { serverUrl: normalized });
     loadConsole(normalized);
-    return { ok: true, url: normalized };
+    return { ok: true, url: normalized, recentServers: cfg.recentServers };
   });
-  ipcMain.handle('desktop:open-settings', () => { showSetup(); return { ok: true }; });
-  ipcMain.handle('desktop:open-external', (_event, url) => { openExternal(url); return { ok: true }; });
+
+  ipcMain.handle('desktop:open-settings', () => {
+    showSetup();
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:open-external', (_event, url) => {
+    openExternal(url);
+    return { ok: true };
+  });
+
   ipcMain.handle('desktop:retry-console', () => {
     const base = currentServerUrl || loadConfig(configFile()).serverUrl;
     if (base) loadConsole(base);
+    else showSetup();
     return { ok: Boolean(base) };
   });
-  ipcMain.handle('desktop:minimize', () => { if (mainWindow) mainWindow.minimize(); });
+
+  ipcMain.handle('desktop:copy-text', (_event, text) => {
+    clipboard.writeText(String(text || '').slice(0, 20000));
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:minimize', () => {
+    if (mainWindow) mainWindow.minimize();
+  });
   ipcMain.handle('desktop:maximize', () => {
     if (!mainWindow) return;
-    if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
   });
-  ipcMain.handle('desktop:close-window', () => { if (mainWindow) mainWindow.close(); });
+  ipcMain.handle('desktop:close-window', () => {
+    if (mainWindow) mainWindow.close();
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -276,11 +721,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showWindow();
   });
 
   app.whenReady().then(() => {
@@ -289,10 +730,17 @@ if (!gotLock) {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     registerIpc();
     buildMenu();
+    createTray();
+    registerDownloadHandler();
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    stopHealthMonitor();
   });
 
   app.on('window-all-closed', () => {

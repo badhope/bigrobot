@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">BigRobot 控制台</string>
     <string name="topbar_title">BigRobot 控制台</string>
+    <string name="topbar_refresh">刷新</string>
     <string name="topbar_settings">服务器</string>
     <string name="setup_title">连接 BigRobot 控制台</string>
     <string name="setup_subtitle">输入可访问的控制台地址，支持局域网、端口转发或 HTTPS 反向代理。</string>
@@ -9,14 +10,36 @@
     <string name="connect">连接控制台</string>
     <string name="test">测试连接</string>
     <string name="setup_tips">提示：\n· 默认本机地址为 http://127.0.0.1:5300；手机访问需填写局域网 IP 或公网/内网穿透地址。\n· 应用只在 WebView 内加载控制台，不保存账号密码。\n· 支持 HTTP 与 HTTPS；正式公网部署建议使用 HTTPS。</string>
+    <string name="clear_session">清除本机登录状态与缓存</string>
+    <string name="clear_session_title">清除本机登录状态与缓存？</string>
+    <string name="clear_session_body">会退出当前登录并清空 WebView 的 Cookie、本地存储与缓存；服务器地址会保留。</string>
+    <string name="clear_session_done">已清除本机登录状态与缓存</string>
     <string name="offline_title">连不上控制台</string>
-    <string name="offline_body">请检查服务器是否启动、地址和端口是否正确，以及当前网络是否能访问该地址。</string>
+    <string name="offline_body">请检查服务器是否启动、地址和端口是否正确，以及当前网络是否能访问该地址。网络恢复后会自动尝试重新连接。</string>
+    <string name="offline_detail_default">等待重新连接…</string>
+    <string name="offline_detail_http">服务器返回 HTTP %1$d</string>
+    <string name="offline_detail_error">页面加载失败：%1$s</string>
+    <string name="offline_detail_ssl">HTTPS 证书校验失败</string>
+    <string name="offline_detail_renderer">页面渲染进程异常退出，已自动重建</string>
     <string name="retry">重新连接</string>
     <string name="change_server">修改服务器地址</string>
     <string name="external_missing">没有可打开该链接的应用</string>
+    <string name="unsupported_link">不支持的链接类型</string>
     <string name="testing">正在测试连接…</string>
     <string name="testing_ok">连接成功，可以进入控制台。</string>
     <string name="testing_ok_warn">地址可访问，但未识别为 BigRobot 健康检查响应，仍可尝试进入。</string>
     <string name="testing_fail">连接失败：</string>
+    <string name="testing_fail_refused">连接被拒绝：服务未启动，或地址端口不正确。</string>
+    <string name="testing_fail_dns">域名解析失败，请检查地址或当前网络。</string>
+    <string name="testing_fail_timeout">连接超时，请检查网络或服务状态。</string>
+    <string name="testing_fail_ssl">HTTPS 证书校验失败，请使用受信任的证书。</string>
     <string name="url_invalid">地址格式不正确，请填写 http:// 或 https:// 开头的完整地址。</string>
+    <string name="choose_file">选择要上传的文件</string>
+    <string name="download_started">已开始下载：%1$s</string>
+    <string name="download_permission_needed">需要存储权限才能保存到下载目录</string>
+    <string name="download_failed">下载失败：%1$s</string>
+    <string name="download_saved">已保存到下载：%1$s</string>
+    <string name="download_save_failed">保存失败：%1$s</string>
+    <string name="download_unsupported">该下载链接暂不支持，请在浏览器中打开</string>
+    <string name="download_untrusted">当前页面不是已连接的控制台，已拒绝保存</string>
 </resources>
