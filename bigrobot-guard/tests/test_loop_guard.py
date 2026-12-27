@@ -33,8 +33,8 @@ def _turn(g, clock, text, *, chat="qq_group:1", peer="bot2", name="路人",
     """模拟一轮：我们先发出上一句，隔 gap 秒后对面回过来。"""
     g.record_outgoing(chat, reply_to or f"out-{clock.t:.0f}", "上一句")
     clock.tick(gap)
-    if reply_to and reply_self is None:
-        text = f"[引用:{reply_to}]\n{text}"
+    if reply_self is None:
+        reply_self = reply_to is not None
     return g.inspect(
         channel=chat.split(":")[0],
         chat_id=chat.split(":")[1],
@@ -128,7 +128,7 @@ def test_question_flood_fires():
     g = _guard(c)
     muted = []
     for i in range(7):
-        muted.append(_turn(g, c, f"[引用:m{i}] 这是什么？", reply_to=f"m{i}", gap=20).muted)
+        muted.append(_turn(g, c, "这是什么？", reply_to=f"m{i}", gap=20).muted)
     assert muted[:5] == [False] * 5, muted
     assert muted[5] is True, muted
 
@@ -228,11 +228,11 @@ def test_bot_nickname_alone_is_not_enough_but_repeat_is():
 
 
 def test_explicit_reply_self_flag():
-    """LangBot 事件监听器会直接传 reply_self，不依赖文本 [引用:] 标记。"""
+    """LangBot 事件监听器会直接传 reply_self 布尔值。"""
     c = Clock()
     g = _guard(c)
     muted = []
-    for i in range(5):
+    for _ in range(5):
         g.record_outgoing("qq_group:1", None, "晚安")
         c.tick(55)
         muted.append(g.inspect(

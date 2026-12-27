@@ -49,7 +49,6 @@ def test_emote_lib_http_and_local_file(tmp_path):
         [
             {"kind": "image", "summary": "猫", "data": "https://cdn.test/cat.gif"},
             {"kind": "image", "summary": "狗", "data": str(p)},
-            {"kind": "mface", "summary": "商城猫", "data": "[CQ:mface,emoji_id=3]"},
         ],
         base_dir=str(tmp_path),
     )
@@ -75,8 +74,6 @@ def test_emote_lib_http_and_local_file(tmp_path):
 
     # 没有命中：标记被删，不发随机图
     assert _one("无语[表情包:机甲]", lib=lib) == [("Plain", "无语")]
-    # 只有 mface 能匹配时也不发（LangBot 不能回放 mface）
-    assert build_chains("[表情包:商城猫]", lib=lib) == []
     # 没传库时标记同样被删掉，绝不把原文发给用户
     assert _one("你好[表情包:猫]") == [("Plain", "你好")]
 

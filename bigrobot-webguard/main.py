@@ -19,7 +19,6 @@ if _PLUGIN_ROOT not in sys.path:
 
 from langbot_plugin.api.definition.plugin import BasePlugin
 
-from bigrobot_webguard_core import url_guard
 from bigrobot_webguard_core.fetcher import (
     MAX_CHARS,
     MIN_CHARS,

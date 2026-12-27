@@ -6,7 +6,6 @@ from pathlib import Path
 
 from bigrobot_persona_core import personas
 from bigrobot_persona_core.character import (
-    CHARACTER_DIR,
     card_for_persona,
     load_all,
     load_card,

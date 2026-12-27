@@ -19,10 +19,9 @@
 命中后按 (channel, 会话, 对方) 静默 30 分钟；同一对象 2 小时内再次触发则翻倍，
 最长 4 小时。主人账号不进本护栏（在事件监听器里按 owner_ids 跳过）。
 
-与 BigRobot 版本的差异：
-- `inspect()` 多了 `reply_self` 参数：LangBot 的 Quote 组件能直接给出被引用消息，
-  由事件监听器判断「是否在回我们」后传入；不传时仍回退到 `[引用:id]` 文本标记。
-- 新增 `export_state()` / `import_state()` 供 LangBot 插件存储读写。
+LangBot 适配：
+- `inspect()` 的 `reply_self` 由事件监听器根据 Quote 组件 / 在回我们记录判定后传入；
+- `export_state()` / `import_state()` 供插件存储读写。
 """
 from __future__ import annotations
 
@@ -43,7 +42,6 @@ _BOT_NAME_RE = re.compile(
     r"(bot|机器人|自动回复|智能助手|ai助手|chatgpt|gpt-?\d|deepseek|claude|kimi|豆包|文心|通义|小冰)",
     re.IGNORECASE,
 )
-_QUOTE_RE = re.compile(r"\[引用:([0-9A-Za-z_-]+)\]")
 _CQ_RE = re.compile(r"\[CQ:[^\]]*\]")
 
 DEFAULT_MUTE_S = 1800.0
@@ -111,7 +109,7 @@ def is_trivial(text: str) -> bool:
     单条毫无问题，但两个 bot 对刷到最后就是靠单字符拖着不散场。
     判定只在「连续多条」时才用。两个字的日常话（「你好」「晚安」「在吗」）不算。
     """
-    s = re.sub(r"\[引用:[^\]]*\]|\[CQ:[^\]]*\]", "", text or "")
+    s = re.sub(r"\[CQ:[^\]]*\]", "", text or "")
     s = re.sub(r"[\s。，、！？…~～.,!?;；:：'\"“”‘’()（）\[\]【】<>《》\-—_*#]+", "", s)
     return len(s) <= 1
 
@@ -171,7 +169,7 @@ class LoopGuard:
         text: str,
         name: str = "",
         is_group: bool = True,
-        reply_self: bool | None = None,
+        reply_self: bool = False,
         mentioned_self: bool = False,
         fast_reply_enabled: bool = False,
         fast_reply_window_s: float = 3.0,
@@ -181,8 +179,7 @@ class LoopGuard:
         群聊才做「对刷」类判定；私聊只保留「昵称就是机器人」这一条——
         私人秘书场景下主人连问十个问题很常见，不能因此静音。
 
-        reply_self: 这条消息是否在回我们（引用我们的消息）。为 None 时回退到
-        解析文本里的 `[引用:id]` 标记（BigRobot 网关的旧约定）。
+        reply_self: 这条消息是否在回我们（引用我们的消息），由事件监听器判定后传入。
         """
         now = self._now()
         chat_key = f"{channel}:{chat_id}"
@@ -202,9 +199,6 @@ class LoopGuard:
         st = self._state.setdefault(key, _PeerState())
 
         body = (text or "").strip()
-        if reply_self is None:
-            quote = _QUOTE_RE.search(body)
-            reply_self = bool(quote and quote.group(1) in self._own_ids.get(chat_key, {}))
         prev = self._last_reply.get(chat_key, "")
         echo = bool(prev) and len(body) >= 10 and containment(body, prev) >= 0.35
         bot_name = is_bot_name(name)

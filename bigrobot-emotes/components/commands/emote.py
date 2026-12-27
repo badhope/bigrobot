@@ -1,4 +1,4 @@
-"""/emote 命令：查看表情/梗图库状态、检索、添加、删除、导入 BigRobot 旧库（仅机器人管理员）。"""
+"""/emote 命令：查看表情/梗图库状态、检索、添加、删除（仅机器人管理员）。"""
 from __future__ import annotations
 
 from typing import AsyncGenerator
@@ -92,26 +92,6 @@ class Emote(Command):
             await self.plugin.persist(force=True)
             yield CommandReturn(text=f"已删除第 {idx} 条：{self.plugin.library.label(removed)}")
 
-        @self.subcommand(
-            name="import",
-            help="导入 BigRobot 旧格式的 index.json（可选 tags.json）",
-            usage="emote import <index.json路径> [tags.json路径]",
-            aliases=["imp"],
-        )
-        async def import_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
-            if context.privilege < 2:
-                yield CommandReturn(text=_ADMIN_ONLY)
-                return
-            args = list(context.crt_params or [])
-            if not args:
-                yield CommandReturn(text="用法：/emote import <index.json路径> [tags.json路径]")
-                return
-            await self.plugin.ensure_ready()
-            text = self.plugin.import_from_files(args[0], args[1] if len(args) > 1 else "")
-            if text.startswith("导入完成"):
-                await self.plugin.persist(force=True)
-            yield CommandReturn(text=text)
-
         @self.subcommand(name="test", help="试一下某个关键词会挑到哪张图（不真的发送）", usage="emote test <关键词>", aliases=["t"])
         async def test_pick(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
             if context.privilege < 2:
@@ -128,4 +108,4 @@ class Emote(Command):
                 return
             await self.plugin.load_state()
             st = self.plugin.library.stats()
-            yield CommandReturn(text=f"已重新读取：共 {st['total']} 条（可发送图片 {st['image']} 张）。")
+            yield CommandReturn(text=f"已重新读取：共 {st['total']} 条可发送图片。")

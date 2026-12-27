@@ -25,7 +25,7 @@ if _PLUGIN_ROOT not in sys.path:
 from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
-from bigrobot_guard_core.guardrail import compile_extra, detect_filter_leak, detect_hard_sensitive
+from bigrobot_guard_core.guardrail import compile_extra
 from bigrobot_guard_core.entry_guard import EntryGuard
 from bigrobot_guard_core.loop_guard import LoopGuard, reason_label
 from bigrobot_guard_core.throttle import (
@@ -370,7 +370,6 @@ class BigRobotGuardPlugin(BasePlugin):
         return f"后面点名的{shown}{more}别急，一个一个来。"
 
     def status_text(self) -> str:
-        now = time.time()
         mutes = self.loop_guard.mutes()
         lines = ["群聊护栏（BigRobot Guard）状态"]
         lines.append(

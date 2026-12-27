@@ -26,7 +26,7 @@ MIN_CHARS = 200
 DEFAULT_CHARS = 2000
 
 _HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; LangBot-BigRobotWebguard/0.1)",
+    "User-Agent": "Mozilla/5.0 (compatible; BigRobotWebguard/1.0; +https://github.com/badhope/bigrobot)",
     "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,application/pdf,q=0.8,application/vnd.openxmlformats-officedocument.wordprocessingml.document;q=0.8,text/plain;q=0.7,*/*;q=0.1",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
 }

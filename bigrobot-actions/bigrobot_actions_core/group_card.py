@@ -135,7 +135,7 @@ async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name
                 )
                 info = None
                 if isinstance(probe, dict):
-                    # 旧适配器直接返回成员字段；新接口可能包在 data 里。
+                    # 不同适配器可能直接返回成员字段，也可能包在 data 里。
                     for cand in (probe, probe.get("data")):
                         if isinstance(cand, dict) and any(k in cand for k in ("role", "card", "nickname")):
                             info = cand

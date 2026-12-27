@@ -116,7 +116,7 @@ class ActionService:
         result = await self._execute(spec, cleaned, dropped, actor, bot_uuid, ts, approval_id="")
         return result
 
-    async def approve(self, approval_id: str, decided_by: str, bot_uuid_fallback: str = "") -> dict:
+    async def approve(self, approval_id: str, decided_by: str, context_bot_uuid: str = "") -> dict:
         ap = self.approvals.get(str(approval_id or "").strip())
         ts = self._iso()
         if ap is None:
@@ -159,7 +159,7 @@ class ActionService:
             dict(ap.get("params") or {}),
             list(ap.get("dropped") or []),
             decided_by,
-            ap.get("bot_uuid") or bot_uuid_fallback,
+            ap.get("bot_uuid") or context_bot_uuid,
             ts,
             approval_id=ap["id"],
         )

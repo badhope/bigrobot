@@ -1,7 +1,7 @@
 """角色能力边界：按预设角色收缩工具/技能/MCP/扩展的可见范围（移植自 BigRobot core/persona_caps.py）。
 
 - 默认继承全部（mode=all）；只收缩、不扩张；
-- 四类能力分治；兼容旧写法：某一类直接写成数组时按 allow 白名单处理。
+- 四类能力分治，分组一律使用 {"mode": "allow"|"all", "ids": [...]} 结构。
 """
 from __future__ import annotations
 
@@ -12,10 +12,6 @@ _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 
 
 def _normalize_group(raw) -> dict:
-    if raw is None:
-        return {"mode": "all", "ids": []}
-    if isinstance(raw, list):
-        raw = {"mode": "allow", "ids": raw}
     if not isinstance(raw, dict):
         return {"mode": "all", "ids": []}
     mode = "allow" if str(raw.get("mode") or "").strip().lower() == "allow" else "all"

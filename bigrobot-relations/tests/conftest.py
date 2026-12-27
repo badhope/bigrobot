@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import sys
 from pathlib import Path
 
@@ -11,8 +9,8 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
-from bigrobot_relations_core.store import RelationsStore, sanitize_note
-from main import BigRobotRelationsPlugin, STATE_KEY
+from bigrobot_relations_core.store import RelationsStore
+from main import BigRobotRelationsPlugin
 
 
 @pytest.fixture

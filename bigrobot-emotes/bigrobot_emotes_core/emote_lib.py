@@ -1,11 +1,9 @@
 """群友梗图收藏库（移植自 BigRobot `gateway/humanize.py::EmoteLib` + `core/tools.py::tool_search_emote`，MIT）。
 
-LangBot 版差异：
-- 存储从 index.json + tags.json 换成插件 KV 里的一份可 JSON 序列化状态（items + tags）；
-- LangBot 无法回放 OneBot 的 `[CQ:mface,...]` 商城表情，也无法访问任意本地路径，
-  所以**只发送 kind=image 且 data 为 http(s) 链接 / base64:// / 可读本地文件**的条目；
-  mface 条目仍保留在库里（便于从 BigRobot 旧库导入与检索提示），但不会被选中发送；
-- 本地文件在发送时读成 base64（≤512KB），避免 LangBot 与 NapCat 分容器时读不到路径。
+实现要点：
+- 收藏库存插件 KV（一份可 JSON 序列化的 items + tags 状态）；
+- 只收可发送的图片条目：data 为 http(s) 链接、base64:// 或可读本地文件；
+- 本地文件在发送时读成 base64（≤512KB），不依赖 NapCat 访问同一路径。
 """
 from __future__ import annotations
 
@@ -62,7 +60,6 @@ EMOTE_SYNONYMS: dict[str, list[str]] = {
     "难绷": ["难绷", "绷不住", "爆笑", "捧腹大笑"],
     "笑出声": ["笑出声", "大笑", "爆笑", "捧腹大笑"],
     "笑喷": ["笑喷", "爆笑", "大笑", "捧腹大笑"],
-    "大笑": ["大笑", "捧腹大笑", "大笑"],
     "幸灾乐祸": ["幸灾乐祸", "指着你大笑", "嘲笑", "缺德笑", "看乐子"],
     "嘲笑": ["嘲笑", "嘲讽", "指着你大笑", "幸灾乐祸", "就这"],
     "嘲讽": ["嘲讽", "嘲笑", "就这", "指着你大笑", "斜眼", "得意", "坏笑", "鄙视"],
@@ -136,12 +133,12 @@ class EmoteLib:
         for it in items or []:
             if not isinstance(it, dict):
                 continue
-            kind = str(it.get("kind") or "image")
+            # 持久化状态只保留真正的图片条目，遇到其它类型直接丢弃。
+            stored_kind = str(it.get("kind") or "image")
             data = str(it.get("data") or "").strip()
-            if kind not in ("mface", "image") or not data:
+            if stored_kind != "image" or not data:
                 continue
             self.items.append({
-                "kind": kind,
                 "summary": str(it.get("summary") or "").strip()[:80],
                 "data": data,
                 "group": str(it.get("group") or "")[:60],
@@ -167,7 +164,7 @@ class EmoteLib:
             self.tags[data] = tag[:40]
 
     def export(self) -> dict:
-        return {"version": 1, "items": self.items[-self.max_items:], "tags": self.tags}
+        return {"version": 2, "items": self.items[-self.max_items:], "tags": self.tags}
 
     def load(self, state: dict | None) -> None:
         if not isinstance(state, dict):
@@ -184,18 +181,14 @@ class EmoteLib:
 
     # ---------------- mutate ----------------
 
-    def add(self, kind: str, summary: str, data: str, group: str = "") -> tuple[bool, str]:
-        kind = str(kind or "image").strip()
+    def add(self, summary: str, data: str, group: str = "") -> tuple[bool, str]:
         summary = (summary or "").strip()[:80]
         data = (data or "").strip()
-        if kind not in ("mface", "image"):
-            return False, "kind 只能是 image（图片链接/文件）或 mface（商城表情，仅存档不可发送）"
         if not data or len(data) > MAX_DATA_LEN:
             return False, "data 为空或过长"
-        key = (kind, data)
-        if any((it["kind"], it["data"]) == key for it in self.items):
-            return False, "已在收藏库里（最近 50 条内去重）"
-        self.items.append({"kind": kind, "summary": summary, "data": data, "group": group, "ts": time.time()})
+        if any(it["data"] == data for it in self.items):
+            return False, "已在收藏库里（去重）"
+        self.items.append({"summary": summary, "data": data, "group": group[:60], "ts": time.time()})
         if len(self.items) > self.max_items:
             self.items = self.items[-self.max_items:]
         return True, ""
@@ -218,8 +211,6 @@ class EmoteLib:
 
     def to_cq_image(self, item: dict) -> str:
         """把库条目翻成 `[CQ:image,file=...]` 记号；不可发送返回空串。"""
-        if item.get("kind") != "image":
-            return ""
         data = str(item.get("data") or "").strip()
         if data.lower().startswith(("http://", "https://")):
             return f"[CQ:image,file={data}]"
@@ -237,9 +228,9 @@ class EmoteLib:
 
     # ---------------- pick ----------------
 
-    def pick(self, keyword: str = "", kinds: tuple[str, ...] = ("image",)) -> dict | None:
-        """按关键词挑一张可发送的图；无命中返回 None（不回退随机甩图）。"""
-        pool_all = [it for it in self.items if it["kind"] in kinds]
+    def pick(self, keyword: str = "") -> dict | None:
+        """按关键词挑一张图；无命中返回 None（不回退随机甩图）。"""
+        pool_all = list(self.items)
         if not pool_all:
             return None
         kw = (keyword or "").strip()
@@ -291,13 +282,12 @@ class EmoteLib:
 
     # ---------------- search (tool + command) ----------------
 
-    def search(self, keyword: str = "", kinds: tuple[str, ...] = ("image",), limit: int = 10) -> dict:
-        """检索收藏库。返回 hits / matched / unsendable 等，语义对齐 BigRobot tool_search_emote。"""
-        sendable = [it for it in self.items if it["kind"] in kinds]
-        unsendable = [it for it in self.items if it["kind"] not in kinds]
+    def search(self, keyword: str = "", limit: int = 10) -> dict:
+        """检索收藏库，返回 count / matched / labels / hits / empty / total。"""
+        sendable = list(self.items)
         kw = (keyword or "").strip()
         if not self.items:
-            return {"count": 0, "matched": False, "labels": [], "hits": [], "unsendable": 0,
+            return {"count": 0, "matched": False, "labels": [], "hits": [],
                     "empty": True, "total": 0}
 
         def label(it: dict) -> str:
@@ -307,8 +297,7 @@ class EmoteLib:
             hits = sendable[-min(10, len(sendable)):] if sendable else []
             return {
                 "count": len(hits), "matched": False, "labels": [label(i) for i in hits],
-                "hits": hits, "unsendable": len(unsendable), "empty": not sendable,
-                "total": len(sendable),
+                "hits": hits, "empty": not sendable, "total": len(sendable),
             }
 
         orig = [t for t in re.split(r"[，,、\s]+", kw) if t]
@@ -318,8 +307,7 @@ class EmoteLib:
         if not hits:
             return {
                 "count": 0, "matched": False, "labels": [label(i) for i in sendable[:20]],
-                "hits": [], "unsendable": len(unsendable), "empty": not sendable,
-                "total": len(sendable),
+                "hits": [], "empty": not sendable, "total": len(sendable),
             }
 
         def _score(it: dict) -> tuple[int, int, int, int, int]:
@@ -338,15 +326,12 @@ class EmoteLib:
         matched = any(any(k in label(i) for k in orig) for i in shown)
         return {
             "count": len(hits), "matched": matched, "labels": [label(i) for i in shown],
-            "hits": shown, "unsendable": len(unsendable), "empty": False, "total": len(sendable),
+            "hits": shown, "empty": False, "total": len(sendable),
         }
 
     def stats(self) -> dict:
-        images = sum(1 for i in self.items if i["kind"] == "image")
         return {
             "total": len(self.items),
-            "image": images,
-            "mface": len(self.items) - images,
             "tags": len(self.tags),
             "max_items": self.max_items,
         }

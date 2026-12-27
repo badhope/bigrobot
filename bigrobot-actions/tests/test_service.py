@@ -233,13 +233,13 @@ def test_executor_failure_is_recorded_and_approval_fails():
     assert svc.audit.verify()["ok"] is True
 
 
-def test_approve_uses_fallback_bot_uuid_when_record_has_none():
+def test_approve_uses_context_bot_uuid_when_record_has_none():
     ex = RecordingExecutor()
     svc, _ = _svc(ex)
     p = run(svc.request("kick_member", {"group_id": "1", "user_id": "2"}, ADMIN, ""))
-    out = run(svc.approve(p["approval_id"], "admin:1", bot_uuid_fallback="bot-fallback"))
+    out = run(svc.approve(p["approval_id"], "admin:1", context_bot_uuid="bot-context"))
     assert out["status"] == "executed"
-    assert ex.calls == [("kick_member", {"group_id": "1", "user_id": "2"}, "bot-fallback")]
+    assert ex.calls == [("kick_member", {"group_id": "1", "user_id": "2"}, "bot-context")]
 
 
 def test_secrets_in_audit_are_masked_but_executor_gets_real_params():

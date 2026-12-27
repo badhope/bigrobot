@@ -60,10 +60,6 @@ def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-# 兼容 BigRobot 的旧名字
-_is_public = is_public_ip
-
-
 def resolve_public(host: str, port: int = 0) -> list[str]:
     """解析主机名，返回全部公网 IP；任何一个非公网就整体拒绝。"""
     host = _strip_host(host)

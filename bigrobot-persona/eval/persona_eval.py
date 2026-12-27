@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import random
 import re
 import statistics
 import sys

@@ -18,7 +18,6 @@ from bigrobot_actions_core.registry import (
     FORCED_APPROVAL_ALWAYS,
     REGISTRY,
     RISK_L0,
-    RISK_L1,
     RISK_L2,
     InvalidParams,
     UnknownAction,

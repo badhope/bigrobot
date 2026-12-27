@@ -5,7 +5,6 @@ import asyncio
 import json
 
 from bigrobot_relations_core.history import format_history_messages
-from main import BigRobotRelationsPlugin
 
 
 def _msg(uid, name, text, ts=1798284000):

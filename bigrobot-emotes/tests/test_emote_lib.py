@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import os
 
 from bigrobot_emotes_core.emote_lib import EmoteLib, expand_keywords, keyword_tokens
 
@@ -29,21 +28,20 @@ def test_init_filters_garbage_and_keeps_order():
         "not-a-dict",
         None,
     ])
-    assert len(lib) == 2
-    assert [it["summary"] for it in lib.items] == ["猫", "商城"]
+    assert len(lib) == 1
+    assert [it["summary"] for it in lib.items] == ["猫"]
 
 
 def test_add_validation_dedup_and_lru():
     lib = _lib(max_items=2)
-    ok, _ = lib.add("image", "猫", "https://a/1.png")
+    ok, _ = lib.add("猫", "https://a/1.png")
     assert ok
-    ok, err = lib.add("image", "猫", "https://a/1.png")
+    ok, err = lib.add("猫", "https://a/1.png")
     assert not ok and "去重" in err
-    assert not lib.add("bad", "x", "https://a/2.png")[0]
-    assert not lib.add("image", "x", "")[0]
-    assert not lib.add("image", "x", "h" * 3000)[0]
-    assert lib.add("image", "狗", "https://a/2.png")[0]
-    assert lib.add("image", "熊猫", "https://a/3.png")[0]
+    assert not lib.add("x", "")[0]
+    assert not lib.add("x", "h" * 3000)[0]
+    assert lib.add("狗", "https://a/2.png")[0]
+    assert lib.add("熊猫", "https://a/3.png")[0]
     assert len(lib) == 2
     assert [it["summary"] for it in lib.items] == ["狗", "熊猫"]  # 最旧的「猫」被淘汰
 
@@ -85,10 +83,6 @@ def test_pick_synonym_fallback_and_no_match_returns_none():
     assert empty.pick("猫") is None
 
 
-def test_pick_ignores_mface_by_default():
-    lib = _lib([{"kind": "mface", "summary": "猫", "data": "[CQ:mface,emoji_id=1]"}])
-    assert lib.pick("猫") is None
-    assert lib.pick("猫", kinds=("image", "mface"))["kind"] == "mface"
 
 
 def test_pick_random_avoids_recent():
@@ -106,9 +100,8 @@ def test_pick_random_avoids_recent():
 
 def test_to_cq_image_variants(tmp_path):
     lib = _lib()
-    assert lib.to_cq_image({"kind": "mface", "data": "[CQ:mface,x]"}) == ""
-    assert lib.to_cq_image({"kind": "image", "data": "https://a/1.png"}) == "[CQ:image,file=https://a/1.png]"
-    assert lib.to_cq_image({"kind": "image", "data": "base64://QUJD"}) == "[CQ:image,file=base64://QUJD]"
+    assert lib.to_cq_image({"data": "https://a/1.png"}) == "[CQ:image,file=https://a/1.png]"
+    assert lib.to_cq_image({"data": "base64://QUJD"}) == "[CQ:image,file=base64://QUJD]"
     # 本地文件 → base64
     p = tmp_path / "cat.png"
     p.write_bytes(b"\x89PNG-hello")
@@ -143,11 +136,10 @@ def test_search_scores_and_reports():
     lib = _lib([
         {"kind": "image", "summary": "猫", "data": "https://a/cat.png"},
         {"kind": "image", "summary": "猫娘撒娇", "data": "https://a/cg.png"},
-        {"kind": "mface", "summary": "商城猫", "data": "[CQ:mface,emoji_id=1]"},
     ])
     res = lib.search("猫")
-    assert res["count"] == 2  # 只统计可发送 image（「猫」「猫娘撒娇」）；mface 不算
-    assert res["unsendable"] == 1
+    assert res["count"] == 2
+    assert "unsendable" not in res
     assert res["labels"][0] == "猫"  # 原词精确命中排在含同义词的「猫娘撒娇」前面
     assert res["matched"] is True
 
@@ -192,7 +184,7 @@ def test_remove_export_load_roundtrip():
 def test_stats():
     lib = _lib([
         {"kind": "image", "summary": "A", "data": "https://a/a.png"},
-        {"kind": "mface", "summary": "M", "data": "[CQ:mface,1]"},
+        {"kind": "image", "summary": "B", "data": "https://a/b.png"},
     ], tags={"https://a/a.png": "猫"})
     st = lib.stats()
-    assert st == {"total": 2, "image": 1, "mface": 1, "tags": 1, "max_items": 120}
+    assert st == {"total": 2, "tags": 1, "max_items": 120}

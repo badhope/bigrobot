@@ -5,9 +5,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import pytest
 
-from bigrobot_relations_core.store import RelationsStore
 from main import BigRobotRelationsPlugin, RELATIONS_MARKER, STATE_KEY
 
 
@@ -56,7 +54,6 @@ def test_private_injection(plugin):
 
 def test_remember_peer_tool_group(plugin):
     plugin.record_group_message("100", "2001", "小林", group_name="测试群")
-    session = SimpleNamespace(launcher_type="group", launcher_id="100", sender_id="2001")
     out = json.loads(_run(plugin.remember_peer_tool("100", "2001", "喜欢喝美式", "林哥")))
     assert out["ok"] is True
     assert out["note"] == "喜欢喝美式"

@@ -24,11 +24,8 @@ CHANNEL = "langbot"
 
 
 def _ctype(comp) -> str:
-    """兼容不同 SDK 版本：优先 type 字段，取不到再退回类名。"""
-    t = getattr(comp, "type", None)
-    if isinstance(t, str) and t:
-        return t
-    return comp.__class__.__name__
+    """LangBot 消息组件统一用 type 字段标识类型。"""
+    return str(getattr(comp, "type", "") or "")
 
 
 def _chain_text(chain) -> str:
@@ -319,7 +316,6 @@ class DefaultEventListener(EventListener):
                 hit = detect_filter_leak(text)
                 if hit:
                     safe = plugin.filter_leak_reply or "刚信号抽了一下，你再说一遍？"
-                    stat = "filter_leak_blocked"
             if hit:
                 try:
                     ev.response_text = safe
@@ -333,7 +329,7 @@ class DefaultEventListener(EventListener):
                 text = safe
                 if stat_name == "filter_leak_blocked":
                     try:
-                        setattr(ev, "_filter_leak_detected", True)
+                        ev._filter_leak_detected = True
                     except Exception:
                         pass
                 logger.info("bigrobot-guard: %s hit: %r", stat_name, hit[:80])

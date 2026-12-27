@@ -37,7 +37,7 @@ def test_caps_normalize_and_defaults():
     }
     items = persona_caps.normalize_items(raw)
     assert set(items) == {"tech"}
-    assert items["tech"]["tools"] == {"mode": "allow", "ids": ["a", "b"]}
+    assert items["tech"]["tools"] == {"mode": "all", "ids": []}
     assert items["tech"]["skills"]["mode"] == "all"
     assert items["tech"]["mcp"] == {"mode": "all", "ids": []}
     assert persona_caps.normalize_items(None) == {}

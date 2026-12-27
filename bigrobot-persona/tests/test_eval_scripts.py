@@ -17,7 +17,7 @@ import eval_common  # noqa: E402
 import persona_eval  # noqa: E402
 import persona_multiturn  # noqa: E402
 import persona_stress  # noqa: E402
-from bigrobot_persona_core import personas, quality  # noqa: E402
+from bigrobot_persona_core import personas  # noqa: E402
 
 
 def test_persona_eval_questions_and_groups():

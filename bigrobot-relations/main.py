@@ -20,7 +20,6 @@ import json
 import logging
 import os
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -392,7 +391,8 @@ class BigRobotRelationsPlugin(BasePlugin):
                     continue
                 seen.add(path)
                 try:
-                    data = json.load(open(path, encoding="utf-8"))
+                    with open(path, encoding="utf-8") as fh:
+                        data = json.load(fh)
                 except Exception:
                     continue
                 servers = ((data.get("network") or {}).get("httpServers") or [])

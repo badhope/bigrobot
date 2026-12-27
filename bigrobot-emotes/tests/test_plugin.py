@@ -252,7 +252,7 @@ def test_responded_resolves_emote_library_image(tmp_path):
         p = tmp_path / "cat.png"
         p.write_bytes(b"MEOW")
         plugin, _ = _make({"emote_dir": str(tmp_path)})
-        plugin.library.add("image", "猫", "cat.png")
+        plugin.library.add("猫", "cat.png")
         plugin.library.set_tag("cat.png", "猫")
         await plugin.persist()
         listener = await _make_listener(plugin)
@@ -271,13 +271,12 @@ def test_responded_resolves_emote_library_image(tmp_path):
 
 def test_search_tool_returns_matches_and_hint():
     plugin, _ = _make()
-    plugin.library.add("image", "猫", "https://cdn.test/cat.png")
+    plugin.library.add("猫", "https://cdn.test/cat.png")
     plugin.library.set_tag("https://cdn.test/cat.png", "猫")
-    plugin.library.add("mface", "商城猫", "[CQ:mface,emoji_id=1]")
 
     r = _tool_call(plugin, {"keyword": "猫"})
     assert r["ok"] is True and r["count"] == 1 and r["matched"] is True
-    assert "猫" in r["note"] and "mface" in r["note"] and "1 个" in r["note"]
+    assert "猫" in r["note"] and "匹配「猫」" in r["note"]
     assert "[表情包:" in r["hint"]
 
     miss = _tool_call(plugin, {"keyword": "机甲"})
@@ -302,10 +301,10 @@ def test_search_tool_disabled_and_bad_params():
 def test_command_registry_and_admin_gate():
     plugin, _ = _make()
     cmd = _cmd(plugin)
-    assert set(cmd.registered_subcommands) == {"", "status", "list", "search", "add", "del", "import", "test", "reload"}
+    assert set(cmd.registered_subcommands) == {"", "status", "list", "search", "add", "del", "test", "reload"}
     for name, args in [
         ("", []), ("status", []), ("list", []), ("search", ["猫"]), ("add", ["猫", "https://a/1.png"]),
-        ("del", ["1"]), ("import", ["/tmp/x.json"]), ("test", ["猫"]), ("reload", []),
+        ("del", ["1"]), ("test", ["猫"]), ("reload", []),
     ]:
         assert "管理员" in _cmd_run(cmd, name, args, privilege=1), name
     assert len(plugin.library) == 0
@@ -333,7 +332,7 @@ def test_command_add_list_search_test_del_and_persistence(tmp_path):
     assert "梗图库（共 2 条" in listing
 
     status = _cmd_run(cmd, "status")
-    assert "梗图库：共 2 条" in status and "可发送图片 2" in status
+    assert "梗图库：共 2 条可发送图片" in status
 
     search = _cmd_run(cmd, "search", ["猫"])
     assert "匹配「猫」" in search
@@ -364,53 +363,11 @@ def test_command_add_list_search_test_del_and_persistence(tmp_path):
     assert "空的" in _cmd_run(_cmd(plugin3), "list")
 
 
-def test_command_import_legacy_bigrobot_index(tmp_path):
-    plugin, host = _make()
-    cmd = _cmd(plugin)
-    index = [
-        {"kind": "mface", "summary": "商城猫", "data": "[CQ:mface,emoji_id=1]", "group": "g1", "ts": 1},
-        {"kind": "image", "summary": "[动画表情]", "data": "https://cdn.test/cat.png", "group": "g1", "ts": 2},
-        {"kind": "image", "summary": "坏条目", "data": ""},
-        "junk",
-    ]
-    idx_path = tmp_path / "index.json"
-    idx_path.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-    tags_path = tmp_path / "tags.json"
-    tags_path.write_text(json.dumps({"https://cdn.test/cat.png": "猫"}, ensure_ascii=False), encoding="utf-8")
-
-    assert "用法" in _cmd_run(cmd, "import", [])
-    out = _cmd_run(cmd, "import", [str(idx_path), str(tags_path)])
-    assert "新增 2 条" in out and "跳过 2 条" in out and "标签 1 个" in out
-    assert plugin.library.stats()["image"] == 1 and plugin.library.stats()["mface"] == 1
-    assert plugin.library.label(plugin.library.items[1]) == "猫"
-    # 检索时 mface 不可发送但会被说明
-    payload = plugin.search_payload("猫")
-    assert payload["matched"] is True and payload["unsendable"] == 1
-
-    assert "读取索引失败" in _cmd_run(cmd, "import", [str(tmp_path / "nope.json")])
-    bad_json = tmp_path / "bad.json"
-    bad_json.write_text("not json", encoding="utf-8")
-    assert "读取索引失败" in _cmd_run(cmd, "import", [str(bad_json)])
-    obj = {"items": [{"kind": "image", "summary": "obj", "data": "https://cdn.test/o.png"}]}
-    obj_path = tmp_path / "obj.json"
-    obj_path.write_text(json.dumps(obj), encoding="utf-8")
-    assert "新增 1 条" in _cmd_run(cmd, "import", [str(obj_path)])
-    weird = tmp_path / "weird.json"
-    weird.write_text('"just a string"', encoding="utf-8")
-    assert "格式不对" in _cmd_run(cmd, "import", [str(weird)])
-    # 标签文件损坏时索引仍导入
-    obj2 = {"items": [{"kind": "image", "summary": "obj2", "data": "https://cdn.test/o2.png"}]}
-    obj2_path = tmp_path / "obj2.json"
-    obj2_path.write_text(json.dumps(obj2), encoding="utf-8")
-    out_bad_tags = _cmd_run(cmd, "import", [str(obj2_path), str(bad_json)])
-    assert "索引已导入 1 条" in out_bad_tags and "读取标签文件失败" in out_bad_tags
-
-
 def test_storage_failure_and_corrupt_state_are_tolerated():
     async def main():
         plugin, host = _make()
         host.fail_storage = True
-        plugin.library.add("image", "猫", "https://cdn.test/cat.png")
+        plugin.library.add("猫", "https://cdn.test/cat.png")
         await plugin.persist()
         assert plugin._storage_failed is True
 
@@ -436,7 +393,7 @@ def test_auto_laugh_attaches_to_casual_reply_only(tmp_path):
     async def main():
         (tmp_path / "n01.gif").write_bytes(b"GIF89a-demo")
         plugin, _ = _make({"auto_laugh_prob": 1.0, "emote_dir": str(tmp_path)})
-        plugin.library.add("image", "捧腹大笑", "n01.gif")
+        plugin.library.add("捧腹大笑", "n01.gif")
         plugin.library.set_tag("n01.gif", "捧腹大笑,大笑,大笑")
         listener = await _make_listener(plugin)
         on_pre = _handler(listener, events.PromptPreProcessing)

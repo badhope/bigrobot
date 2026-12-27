@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
 
-from bigrobot_persona_core.character import load_all
-from bigrobot_persona_core import quality
-from main import BigRobotPersonaPlugin, PERSONA_END, PERSONA_MARKER, STATE_KEY
+from main import BigRobotPersonaPlugin, PERSONA_END, PERSONA_MARKER
 
 DEFAULT_CFG = {
     "inject_enabled": True,

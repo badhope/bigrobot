@@ -271,21 +271,6 @@ class BigRobotPersonaPlugin(BasePlugin):
         """可选末尾提醒钩子；模板默认不追加，私有角色可在自己的构建里扩展。"""
         return ""
 
-    def _insert_tail_reminder(self, messages: list, block: str) -> bool:
-        if not block:
-            return False
-        for msg in messages:
-            if getattr(msg, "role", "") == "system" and isinstance(getattr(msg, "content", None), str) \
-                    and TAIL_MARKER in msg.content:
-                return False
-        idx = len(messages)
-        for i in range(len(messages) - 1, -1, -1):
-            if getattr(messages[i], "role", "") == "user":
-                idx = i
-                break
-        messages.insert(idx, provider_message.Message(role="system", content=block))
-        return True
-
     def inject_into_messages(self, messages: list, skey: str | None = None) -> bool:
         """把当前角色人设注入 default_prompt（原地修改 list）。返回是否改动。
 

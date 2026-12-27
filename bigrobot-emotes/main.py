@@ -4,7 +4,7 @@
 1. 表情净化：模型写的 [表情:得意] / [得意] / emoji / markdown 统一翻成 QQ 原生表情组件
    （LangBot `platform_message.Face`）与纯文本，绝不把标记原文或 CQ 码发出去；
 2. 梗图库：[表情包:关键词] 从收藏库里按「原词 > 同义词」匹配挑一张真图（Image 组件），
-   没命中就删掉标记、不随机甩图；库存在插件 KV 里，可从 BigRobot 旧 index/tags 导入；
+   没命中就删掉标记、不随机甩图；库存在插件 KV 里，支持 /emote add/del 管理；
 3. 拟人分段：长回复按句子拆成最多 N 条连发（后续气泡在首条之后按间隔补发）。
 """
 from __future__ import annotations
@@ -16,7 +16,6 @@ import os
 import random
 import re
 import sys
-from typing import Optional
 
 _PLUGIN_ROOT = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_ROOT not in sys.path:
@@ -25,9 +24,8 @@ if _PLUGIN_ROOT not in sys.path:
 from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
-from bigrobot_emotes_core.chain import build_chains, chain_text
+from bigrobot_emotes_core.chain import build_chains
 from bigrobot_emotes_core.emote_lib import EmoteLib
-from bigrobot_emotes_core.faces import render as render_text
 
 logger = logging.getLogger(__name__)
 
@@ -224,15 +222,12 @@ class BigRobotEmotesPlugin(BasePlugin):
             note = f"匹配「{kw}」的有：" + "；".join(labels)
         else:
             note = "库里有这些（按情绪/主体检索更准）：" + "；".join(labels)
-        if result["unsendable"]:
-            note += f"（另有 {result['unsendable']} 个商城表情 mface，LangBot 无法原样发送，已忽略）"
         return {
             "count": result["count"],
             "matched": result["matched"],
             "note": note,
             "labels": labels,
             "hint": "要真发出去就在回复里写 [表情包:<关键词>]，插件会从库里挑一张真图发；不要只描述表情，也不要贴本地路径。",
-            "unsendable": result["unsendable"],
             "total_sendable": result["total"],
         }
 
@@ -327,15 +322,13 @@ class BigRobotEmotesPlugin(BasePlugin):
         """给 PromptPreProcessing 用：告诉模型可用的表情标记语法，并鼓励高频使用大笑表情包。"""
         core_count = sum(
             1 for it in self.library.items
-            if it.get("kind") == "image" and (
-                "捧腹大笑" in str(self.library.label(it))
-                or "捧腹大笑" in str(self.library.tags.get(str(it.get("data") or "")) or "")
-            )
+            if "捧腹大笑" in str(self.library.label(it))
+            or "捧腹大笑" in str(self.library.tags.get(str(it.get("data") or "")) or "")
         )
         return (
             "\n\n【表情与梗图】回复里可以用 `[表情:名字]` 插入 QQ 原生小黄脸（如 [表情:得意]、[表情:吃瓜]、"
             "[表情:让我想想]），或直接写 emoji，系统会自动换成 QQ 表情；"
-            f"收藏库里有 {self.library.stats()['image']} 张可发送的梗图（其中大笑/捧腹系列 {core_count} 张），"
+            f"收藏库里有 {self.library.stats()['total']} 张可发送的梗图（其中大笑/捧腹系列 {core_count} 张），"
             "可用 [表情包:关键词] 让系统挑一张发。"
             "\n【捧腹大笑表情包·招牌反应】群里闲聊、接梗、被逗笑、吐槽、损人、吹牛收尾、看乐子时，"
             "合适再偶尔配一张捧腹大笑表情包图，大约每 3-4 条日常闲聊一次，别每条都发，也别老撞同一张；"
@@ -358,7 +351,7 @@ class BigRobotEmotesPlugin(BasePlugin):
             f"（[表情:名]/emoji → QQ 表情；markdown 净化）；LLM 表情检索工具：{'开' if self.tool_enabled else '关'}",
             f"· 拟人分段：{'开' if self.split_enabled else '关'}"
             f"（每段 ≤{self.split_max_chars} 字，最多 {self.split_max_parts} 条，间隔 {self.split_interval_s:g}s）",
-            f"· 梗图库：共 {st['total']} 条（可发送图片 {st['image']} / 商城表情 mface {st['mface']} 不可发送）"
+            f"· 梗图库：共 {st['total']} 条可发送图片"
             f"，容量 {st['max_items']}，标签 {st['tags']} 个"
             + (f"，素材目录 {self.emote_dir}" if self.emote_dir else "，未配置素材目录（相对路径无法读取）"),
             "· 本轮统计：渲染 {rendered} 次 / 表情 {faces} 个 / 图片 {images} 张 / 表情包回合 {emote_rounds} 次 / 分段补发 {split_extra} 条".format(**self.stats),
@@ -367,11 +360,10 @@ class BigRobotEmotesPlugin(BasePlugin):
 
     def format_list(self, limit: int = 20) -> str:
         if not self.library.items:
-            return "梗图库是空的。用 /emote add <关键词> <图片URL或本地路径> 添加，或 /emote import <index.json> 导入 BigRobot 旧库。"
+            return "梗图库是空的。用 /emote add <关键词> <图片URL或本地路径> 添加。"
         lines = [f"梗图库（共 {len(self.library.items)} 条，列出前 {min(limit, len(self.library.items))} 条）："]
         for idx, it in enumerate(self.library.items[:limit], start=1):
-            fl = "可发送" if it["kind"] == "image" else "mface 不可发送"
-            lines.append(f"{idx}. [{fl}] {self.library.label(it)} | {it['kind']} | {str(it['data'])[:80]}")
+            lines.append(f"{idx}. {self.library.label(it)} | {str(it['data'])[:80]}")
         return "\n".join(lines)
 
     def add_from_command(self, keyword: str, target: str) -> str:
@@ -385,57 +377,11 @@ class BigRobotEmotesPlugin(BasePlugin):
                 return "相对路径需要先在插件配置里填写 emote_dir（素材目录），或改用绝对路径 / 图片 URL。"
             if not os.path.isfile(path):
                 return f"找不到本地文件：{path}"
-        ok, err = self.library.add("image", keyword, target)
+        ok, err = self.library.add(keyword, target)
         if not ok:
             return f"没有添加：{err}"
         self.library.set_tag(target, keyword)
-        return f"已添加梗图「{keyword}」到收藏库（当前 {len(self.library.items)} 条，可发送 {self.library.stats()['image']} 张）。"
-
-    def import_from_files(self, index_path: str, tags_path: str = "") -> str:
-        index_path = (index_path or "").strip()
-        if not index_path:
-            return "用法：/emote import <index.json 路径> [tags.json 路径]"
-        try:
-            with open(os.path.expanduser(index_path), encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception as e:
-            return f"读取索引失败：{type(e).__name__}: {e}"
-        if isinstance(data, dict):
-            raw_items = data.get("items") or data.get("emotes") or []
-        elif isinstance(data, list):
-            raw_items = data
-        else:
-            return "索引格式不对：应为数组或含 items 的对象。"
-        added = skipped = 0
-        for it in raw_items:
-            if not isinstance(it, dict):
-                skipped += 1
-                continue
-            d = str(it.get("data") or "").strip()
-            kind = str(it.get("kind") or "").strip()
-            if not kind:
-                kind = "mface" if d.startswith("[CQ:mface") else "image"
-            ok, _ = self.library.add(kind, str(it.get("summary") or ""), d, str(it.get("group") or ""))
-            if ok:
-                added += 1
-            else:
-                skipped += 1
-        tags_loaded = 0
-        if tags_path:
-            try:
-                with open(os.path.expanduser(tags_path.strip()), encoding="utf-8") as f:
-                    tags = json.load(f)
-                if isinstance(tags, dict):
-                    for k, v in tags.items():
-                        if str(k) and str(v):
-                            self.library.set_tag(str(k), str(v))
-                            tags_loaded += 1
-            except Exception as e:
-                return f"索引已导入 {added} 条（跳过 {skipped}），但读取标签文件失败：{type(e).__name__}: {e}"
-        return (
-            f"导入完成：新增 {added} 条，跳过 {skipped} 条，标签 {tags_loaded} 个；"
-            f"当前库里共 {len(self.library.items)} 条（可发送图片 {self.library.stats()['image']} 张）。"
-        )
+        return f"已添加梗图「{keyword}」到收藏库（当前 {len(self.library.items)} 条，可发送 {self.library.stats()['total']} 张）。"
 
     def test_pick(self, keyword: str) -> str:
         kw = (keyword or "").strip()

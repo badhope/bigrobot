@@ -59,3 +59,12 @@ frontend-theme/        通用控制台主题模板（Signal Desk，占位数据�
 
 - 本仓库采用单提交干净历史，不保留旧项目、旧截图、旧构建包或旧分支历史。
 - 公开仓库只放可复用的方法、框架、插件与占位示例；具体角色、话术、运营数据与真实部署配置请放在私有 overlay 中。
+
+## 本轮清理（2026-12-27）
+
+- `bigrobot-emotes`：移除旧版表情索引导入与不可发送的 `mface` 历史兼容分支，收藏库统一为可发送图片条目（状态 version 2，旧状态加载时自动丢弃非图片条目）；命令精简为 status / list / search / add / del / test / reload。
+- `bigrobot-guard`：移除旧网关 `[引用:id]` 文本回退解析，引用判定完全走 `reply_self` 布尔值；清理旧 SDK 类名回退与失效统计变量。
+- `bigrobot-persona`：能力边界只接受结构化 `{"mode","ids"}` 配置；移除未使用的末尾提醒插入死代码，pytest 与 ruff 全过。
+- `bigrobot-actions` / `bigrobot-relations` / `bigrobot-tools` / `bigrobot-webguard`：清理未使用导入/变量、过时命名与防御性死分支，统一文件句柄关闭，更新抓取器 UA。
+- 控制台前端：启用 `noUnusedLocals` / `noUnusedParameters`，清理全部未使用 React 默认导入与死变量，移除旧品牌 logo 与未引用的脚手架静态资源。
+- 验证：7 个插件 ruff（F/E9/B）全过，pytest 369 项全过；前端 `tsc --noEmit` 通过，单元测试 341 项通过，`npm run build` 成功。

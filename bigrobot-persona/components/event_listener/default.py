@@ -14,7 +14,6 @@ from langbot_plugin.api.entities import events, context
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 from main import session_key
-from bigrobot_persona_core import quality
 
 logger = logging.getLogger(__name__)
 

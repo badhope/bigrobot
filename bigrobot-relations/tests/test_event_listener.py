@@ -8,7 +8,7 @@ from langbot_plugin.api.entities import events
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 
 from components.event_listener.default import DefaultEventListener
-from main import BigRobotRelationsPlugin, RELATIONS_MARKER
+from main import RELATIONS_MARKER
 
 
 class FakeCtx:

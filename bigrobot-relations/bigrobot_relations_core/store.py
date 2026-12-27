@@ -300,7 +300,7 @@ class RelationsStore:
         gid = _s(group_id)
         limit = max(1, min(int(limit or 8), MAX_RECENT_MESSAGES))
         rows = self.recent.get(gid) or []
-        # 读取时再过滤一次：旧状态里可能存着危险命令/其他机器人消息，不能继续注入。
+        # 读取时再过滤一次：持久化内容里可能混入危险命令或机器人消息，不能继续注入。
         rows = [
             row for row in rows
             if isinstance(row, dict)
@@ -358,7 +358,7 @@ class RelationsStore:
         ql = q.lower()
         exact = None
         alias_hit = None
-        for key, m in self.members.items():
+        for m in self.members.values():
             if str(m.get("scope_id")) != scope_id:
                 continue
             if str(m.get("user_id")) == q:
