@@ -116,5 +116,7 @@ def test_edge_level_only_changes_sharpness_and_never_drops_redlines():
         assert "不碰现实政治" in text
         assert "{{" not in text and "}}" not in text
     assert "禁止脏话" in sharp and "人身攻击" in sharp and "平台审核" in sharp
+    assert "靠" in sharp and "好家伙" in sharp
+    assert "口语感叹词" not in calm and "口语感叹词" not in normal
     assert card.render(edge_level=99) == sharp
     assert card.render(edge_level=-5) == calm

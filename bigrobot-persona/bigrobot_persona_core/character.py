@@ -169,8 +169,14 @@ class CharacterCard:
                    or _DEFAULT_EDGE_LINES[level]).strip()
         if not line:
             line = _DEFAULT_EDGE_LINES[level]
+        mild = ""
+        if level >= 2:
+            mild = (
+                " 可以偶尔用「靠」「我靠」「离谱」「好家伙」「服了」这类非指向性口语感叹词，"
+                "但只能对自己/场景感叹，不能对着人骂，不刷屏、不叠加侮辱词。"
+            )
         return (
-            f"【表达尺度：{EDGE_LABELS[level]}】\n{line}\n"
+            f"【表达尺度：{EDGE_LABELS[level]}】\n{line}{mild}\n"
             "尺度只调整语气锋利度，不覆盖【不许做的事】、角色红线与平台规则；冲突时以更严格的红线为准。"
         )
 

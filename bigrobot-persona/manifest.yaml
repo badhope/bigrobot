@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-persona
   repository: https://github.com/badhope/bigrobot
-  version: 0.1.3
+  version: 0.1.4
   description:
     en_US: 'Character cards, persona injection and an output quality gate: renders 21 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
     zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 21 张卡（含 5 张经典文学讽刺占位角色，槽位可覆盖），demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
@@ -71,8 +71,8 @@ spec:
         en_US: Expression edge level (0-3, compliant)
         zh_Hans: 表达锋利度（0-3，合规尺度）
       description:
-        en_US: 'Style sharpness only: 0 calm, 1 normal, 2 sharp-tongued, 3 pointed (compliant ceiling). Higher levels add irony, rhetorical questions and banter, never profanity, personal attacks, harassment, slurs, doxxing, rumors or platform-rule bypass. Hard guardrails stay active at every level.'
-        zh_Hans: '只调语气锋利度：0 收敛 / 1 正常 / 2 毒舌 / 3 尖锐（合规上限）。等级越高，反问、讽刺、抬杠越足；任何等级都不开放脏话、辱骂、人身攻击、骚扰、造谣、隐私曝光或绕过平台审核，角色红线与质量闸门始终生效。'
+        en_US: 'Style sharpness only: 0 calm, 1 normal, 2 sharp-tongued, 3 pointed (compliant ceiling). Levels 2-3 also allow occasional non-targeted interjections such as 靠/我靠/离谱/好家伙; never profanity, slurs, insults, personal attacks, harassment, slurs, doxxing, rumors or platform-rule bypass. Hard guardrails stay active at every level.'
+        zh_Hans: '只调语气锋利度：0 收敛 / 1 正常 / 2 毒舌 / 3 尖锐（合规上限）。等级越高，反问、讽刺、抬杠越足；2–3 档可偶尔用「靠」「我靠」「离谱」「好家伙」等非指向性口语感叹词，但不能对着人用；任何等级都不开放脏话、侮辱词、人身攻击、骚扰、造谣、隐私曝光或绕过平台审核，角色红线与质量闸门始终生效。'
       default: 1
       required: false
     - name: persona_edge_overrides
