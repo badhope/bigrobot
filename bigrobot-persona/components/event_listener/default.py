@@ -3,6 +3,8 @@
 - GroupNormalMessageReceived / PersonNormalMessageReceived → 记住用户这一句原话
   （质量闸门里的「复述原话 / 危机先列步骤 / 讲笑话夹带事故」判定需要 query）；
 - PromptPreProcessing → 把当前角色卡注入 Chat 管线的 system 提示词；
+- AgentContextRequested → Agent 路由不触发 PromptPreProcessing，改走 agent.context
+  给 Agent 回合一段 ≤1200 字的人设摘要（需在 manifest 声明 agent.context 权限）；
 - NormalMessageResponded → 规则体检 + 角色守卫；按 gate_mode 决定只记录、重写一次或两版择优。
 """
 from __future__ import annotations
@@ -72,6 +74,13 @@ class DefaultEventListener(EventListener):
             except Exception:
                 logger.exception("bigrobot-persona: prompt injection hook failed")
 
+        @self.handler(events.AgentContextRequested)
+        async def on_agent_context_requested(event_context: context.EventContext):
+            try:
+                await self._on_agent_context_requested(event_context)
+            except Exception:
+                logger.exception("bigrobot-persona: agent context hook failed")
+
         @self.handler(events.NormalMessageResponded)
         async def on_normal_message_responded(event_context: context.EventContext):
             try:
@@ -121,6 +130,22 @@ class DefaultEventListener(EventListener):
         if changed:
             plugin.stats["injected"] = plugin.stats.get("injected", 0) + 1
             plugin._touch()
+
+    async def _on_agent_context_requested(self, event_context: context.EventContext):
+        """Agent 路由不触发 PromptPreProcessing；用 AgentContextRequested 供给人设摘要。"""
+        plugin = self.plugin
+        await plugin.ensure_ready()
+        if not plugin.inject_enabled:
+            return
+        ev = event_context.event
+        # Agent 回合的 session_name 可能为空（定时任务），此时回退到全局角色
+        skey = str(getattr(ev, "session_name", "") or "").strip() or None
+        text = plugin.agent_context_text(skey)
+        if not text:
+            return
+        ev.context_text = text
+        plugin.stats["agent_context"] = plugin.stats.get("agent_context", 0) + 1
+        plugin._touch()
 
     # ------------------------------------------------------------------ quality gate
 

@@ -79,6 +79,7 @@ CQ→MessageChain（Face 的 `face_type` 必须是 `"face"`，否则 SDK `__str_
 ## 已知边界
 
 - `mface`（商城表情）没有可移植的发送路径，检索结果会明确提示不可发送。
+- **流式回复边界**：`NormalMessageResponded` 在流式回复下只能观察、不能改写；QQ(aiocqhttp) 默认非流式，不受影响。若部署平台开启了流式回复，分段/表情渲染结果不会生效。
 - 补发气泡是后台 asyncio 任务，机器人进程重启会丢失未发完的后续气泡。
 - 本地图片读成 base64 上限 512KB；更大的图请用 URL。
 - 多个插件都监听 `NormalMessageResponded` 时，谁最后改写 `reply_message_chain` 谁生效；建议把本插件排在 `bigrobot-persona` 之后（人设闸门改文本，本插件负责把文本渲染成组件）。

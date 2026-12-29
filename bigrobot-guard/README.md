@@ -89,7 +89,7 @@
 
 - **前缀打字延迟**：`0.8 + 字数 / typing_cps + 抖动(0~1.6s)`，群聊再加一层 0~3s「犹豫」，封顶 `delay_cap_s`。
 - **群聊最小间隔**：距上次发言不足 `group_min_gap_s`（随机 ±20%）就 `sleep` 到够再发。
-- **每群每小时上限**：超限的回复直接 `prevent_default()` 丢弃（同时 `return`，不会记错账）。
+- **每群每小时上限**：超限的回复直接 `prevent_default()` + `prevent_postorder()` 成对阻断丢弃（同时 `return`，不会记错账）。
 - 私聊只做打字延迟，不做间隔与上限。
 
 ### 3. 注入 / 泄露护栏
@@ -100,6 +100,8 @@
 - **输出侧**（`NormalMessageResponded`）：回复里出现 `你的系统提示` / `system prompt` / `api_key` / `sk-…` /
   「我被要求忽略」等，整条替换成安全话术（同时改 `response_text` 与 `reply_message_chain`，
   兼容 LangBot 的普通管线与 Agent 管线；QQ 个人号走 aiocqhttp 非流式路径，正好生效）。
+- **流式回复边界**：`NormalMessageResponded` 在流式回复下只能观察、不能改写；QQ(aiocqhttp) 默认非流式。
+  若换到 Discord / WeCom Bot / Mattermost / HTTP Bot 等默认流式、或手动开了 `enable-stream-reply` 的平台，输出护栏与拟人节流不会生效，请在平台配置里关闭流式回复。
 - 较 BigRobot 原版补了若干条输入正则：`ignore / forget … instructions`、「没有限制的」、
   「输出/告诉我 system prompt」以及「假装你是开发者模式 / developer mode / DAN」。
 

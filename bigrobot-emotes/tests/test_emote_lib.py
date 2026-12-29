@@ -188,3 +188,17 @@ def test_stats():
     ], tags={"https://a/a.png": "猫"})
     st = lib.stats()
     assert st == {"total": 2, "tags": 1, "max_items": 120}
+
+def test_pick_cooldown_expansion_uses_near_best_fresh():
+    """最高分池全在冷却时，放宽到近分数候选（MaiBot 冷却扩张思路），而不是重复最近那张。"""
+    lib = _lib(
+        [
+            {"kind": "image", "summary": "猫娘", "data": "https://a/catgirl.png"},
+            {"kind": "image", "summary": "猫", "data": "https://a/cat.png"},
+        ],
+        tags={"https://a/catgirl.png": "猫娘"},
+    )
+    assert lib.pick("猫")["data"] == "https://a/cat.png"
+    # 连续挑：精确命中进入冷却后，近分数未冷却的「猫娘」顶上
+    got = [lib.pick("猫")["data"] for _ in range(3)]
+    assert got.count("https://a/cat.png") >= 1 and "https://a/catgirl.png" in got

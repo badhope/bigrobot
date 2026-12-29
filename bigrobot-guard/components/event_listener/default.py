@@ -366,6 +366,7 @@ class DefaultEventListener(EventListener):
                         plugin.stats.get("hourly_cap_dropped", 0) + 1
                     )
                     event_context.prevent_default()
+                    event_context.prevent_postorder()
                     plugin.take_pending_mentions(is_group, chat_id)
                     plugin.release_busy(is_group, chat_id, cooldown=0.0)
                     await plugin.persist()

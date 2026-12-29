@@ -215,6 +215,7 @@ class BigRobotRelationsPlugin(BasePlugin):
         skey = f"group_{gid}"
         if self.auto_learn_names:
             self.store.remember_member(gid, uid, name, group_name=group_name)
+            self.store.note_seen(gid, uid)
         else:
             if group_name:
                 self.store._ensure_group(gid, name=group_name)
@@ -255,6 +256,7 @@ class BigRobotRelationsPlugin(BasePlugin):
         scope = f"person_{uid}"
         if self.auto_learn_names:
             self.store.remember_member(scope, uid, name)
+            self.store.note_seen(scope, uid)
         self.store.set_last_speaker(scope, uid, name)
 
     def inject_into_messages(self, messages: list, skey: str | None = None) -> bool:

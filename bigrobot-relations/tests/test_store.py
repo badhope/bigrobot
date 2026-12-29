@@ -171,3 +171,24 @@ def test_recent_filters_bot_messages_and_dangerous_commands():
     block = s.build_recent_block("100")
     assert "今晚开黑" in block
     assert "rm -rf" not in block and "知遥" not in block
+
+
+def test_member_timeline_tracks_seen(store):
+    """互动时间线：first_seen 建档即写，note_seen 累加 msg_count 与 last_seen，可随 JSON 持久化。"""
+    store.remember_member("100", "2001", "小林", group_name="测试群")
+    m = store.get_member("100", "2001")
+    assert m["first_seen"] > 0 and m["msg_count"] == 0 and m["last_seen"] == 0.0
+    store.note_seen("100", "2001")
+    store.note_seen("100", "2001")
+    m = store.get_member("100", "2001")
+    assert m["msg_count"] == 2 and m["last_seen"] >= m["first_seen"]
+    assert "见过 2 次" in store.format_self("100", "2001")
+    # 旧格式成员（无时间线字段）也能安全渲染
+    store.members["100:2009"] = {"user_id": "2009", "scope_id": "100", "name": "旧人", "aliases": [], "notes": [], "updated": 0.0}
+    assert store.note_seen("100", "2009")["msg_count"] == 1
+    assert store.note_seen("100", "9999") is None
+    # 持久化往返
+    data = json.loads(json.dumps(store.to_dict(), ensure_ascii=False))
+    store2 = RelationsStore()
+    store2.load_dict(data)
+    assert store2.get_member("100", "2001")["msg_count"] == 2

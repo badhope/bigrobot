@@ -233,6 +233,7 @@ def test_humanize_hourly_cap_drops_extra_reply():
         ctx2 = FakeCtx(ev2)
         await on_resp(ctx2)
         assert ctx2.prevented
+        assert ctx2.postorder  # 丢回复必须成对阻断，避免后续插件继续处理该事件
         assert plugin.stats["hourly_cap_dropped"] == 1
 
         # 私聊不受群聊上限影响

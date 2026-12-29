@@ -23,6 +23,7 @@ spec:
       - storage.plugin
       - models.read
       - models.invoke
+      - agent.context
     workspace_operations: []
   config:
     - name: inject_enabled
@@ -96,13 +97,13 @@ spec:
       default: rewrite
       required: false
     - name: model_uuid
-      type: string
+      type: llm-model-selector
       label:
-        en_US: LLM model UUID for rewrite
-        zh_Hans: 重写使用的模型 UUID
+        en_US: LLM model for rewrite
+        zh_Hans: 重写使用的模型
       description:
-        en_US: 'UUID of the LLM model used by rewrite/ensemble. Leave empty to use the first model returned by the host (requires models.read).'
-        zh_Hans: '重写/择优调用的 LLM 模型 UUID；留空时自动取宿主返回的第一个模型（需要 models.read 权限）。'
+        en_US: 'Pick the LLM model used by rewrite/ensemble from the host model list (llm-model-selector). Leave empty to use the first model returned by the host (requires models.read).'
+        zh_Hans: '在宿主模型列表里选择重写/择优调用的 LLM 模型（llm-model-selector 选择器）；留空时自动取宿主返回的第一个模型（需要 models.read 权限）。'
       default: ''
       required: false
     - name: rewrite_timeout_s

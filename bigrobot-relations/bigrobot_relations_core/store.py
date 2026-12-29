@@ -234,6 +234,9 @@ class RelationsStore:
                 "aliases": [],
                 "notes": [],
                 "updated": 0.0,
+                "first_seen": time.time(),
+                "last_seen": 0.0,
+                "msg_count": 0,
             }
             self.members[key] = member
         clean_name = clean_text(name, 24)
@@ -246,6 +249,19 @@ class RelationsStore:
         member["updated"] = time.time()
         if group_name:
             self._ensure_group(scope_id, name=group_name)
+        return member
+
+    def note_seen(self, scope_id, user_id) -> dict | None:
+        """记一次群友互动（来自 MaiBot person_info 的 know_times/know_since/last_know 思路）：
+        只维护 first_seen / last_seen / msg_count，不存消息正文。"""
+        member = self.get_member(scope_id, user_id)
+        if member is None:
+            return None
+        now = time.time()
+        member["last_seen"] = now
+        member["msg_count"] = int(member.get("msg_count") or 0) + 1
+        if not member.get("first_seen"):
+            member["first_seen"] = now
         return member
 
     def set_last_speaker(self, skey: str, user_id, name: str) -> None:
@@ -488,6 +504,20 @@ class RelationsStore:
             head += "：" + _short_list(notes, note_limit)
         return head
 
+    @staticmethod
+    def _timeline_line(member: dict) -> str:
+        count = int(member.get("msg_count") or 0)
+        first = float(member.get("first_seen") or 0)
+        if count <= 0 and not first:
+            return ""
+        parts = [f"互动：见过 {count} 次"]
+        if first > 0:
+            parts.append("首次 " + time.strftime("%Y-%m-%d", time.localtime(first)))
+        last = float(member.get("last_seen") or 0)
+        if last > 0:
+            parts.append("最近 " + time.strftime("%Y-%m-%d", time.localtime(last)))
+        return "；".join(parts)
+
     def format_self(self, scope_id, user_id) -> str:
         member = self.get_member(scope_id, user_id)
         if member is None:
@@ -498,6 +528,9 @@ class RelationsStore:
                     "命令示例：/印象 加 喜欢喝美式")
         lines = ["你自己的印象卡："]
         lines.append(f"昵称：{member.get('name') or '未知'}（QQ {member.get('user_id')}）")
+        timeline = self._timeline_line(member)
+        if timeline:
+            lines.append(timeline)
         if member.get("aliases"):
             lines.append(f"外号：{'、'.join(member['aliases'])}")
         notes = member.get("notes") or []
@@ -515,6 +548,9 @@ class RelationsStore:
         if m is None:
             return f"本群没找到「{query}」的印象卡。"
         lines = [f"群昵称：{m.get('name') or '未知'}（QQ {m.get('user_id')}）"]
+        timeline = self._timeline_line(m)
+        if timeline:
+            lines.append(timeline)
         if m.get("aliases"):
             lines.append(f"外号：{'、'.join(m['aliases'])}")
         notes = m.get("notes") or []

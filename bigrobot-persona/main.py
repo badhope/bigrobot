@@ -39,8 +39,9 @@ STATE_KEY = "bigrobot_persona_state_v1"
 VALID_MODES = ("off", "audit", "rewrite", "ensemble")
 PERSONA_MARKER = "【角色人设 · "
 PERSONA_END = "【角色人设结束】"
+AGENT_CONTEXT_LIMIT = 1200  # AgentContextRequested.context_text 的宿主上限
 RECENT_MAX = 20
-STAT_KEYS = ("injected", "checked", "high", "rewritten", "regen", "ensemble_chosen",
+STAT_KEYS = ("injected", "agent_context", "checked", "high", "rewritten", "regen", "ensemble_chosen",
              "rewrite_failed", "no_llm", "guard_hits", "images_attached")
 
 
@@ -339,6 +340,18 @@ class BigRobotPersonaPlugin(BasePlugin):
     def tail_reminder_block(self, card: CharacterCard) -> str:
         """可选末尾提醒钩子；模板默认不追加，私有角色可在自己的构建里扩展。"""
         return ""
+
+    def agent_context_text(self, skey: str | None = None) -> str:
+        """Agent 路由用的人设摘要：宿主限制 context_text ≤1200 字，超出按上限截断。"""
+        card = self.current_card(skey)
+        if card is None:
+            return ""
+        block = self.persona_block(card).strip()
+        if len(block) <= AGENT_CONTEXT_LIMIT:
+            return block
+        suffix = "\n…（角色卡超过 1200 字上限，已截断；完整版以系统提示为准）"
+        keep = max(1, AGENT_CONTEXT_LIMIT - len(suffix))
+        return block[:keep].rstrip() + suffix
 
     def inject_into_messages(self, messages: list, skey: str | None = None) -> bool:
         """把当前角色人设注入 default_prompt（原地修改 list）。返回是否改动。

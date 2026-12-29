@@ -48,3 +48,13 @@ def test_every_component_execution_points_to_real_code():
         tree = ast.parse(target.read_text(encoding="utf-8"))
         names = {n.name for n in ast.walk(tree) if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
         assert py["attr"] in names, f"{path.name} 的 execution.python.attr 未在 {py['path']} 中定义：{py['attr']}"
+
+
+def test_manifest_declares_agent_context_and_model_selector():
+    manifest = yaml.safe_load((PLUGIN_ROOT / "manifest.yaml").read_text(encoding="utf-8"))
+    caps = manifest["spec"]["permissions"]["capabilities"]
+    # Agent 路由的人设摘要依赖 agent.context 显式授权
+    assert "agent.context" in caps
+    config = {item["name"]: item for item in manifest["spec"]["config"]}
+    # 重写模型用宿主模型选择器，而不是让用户手填 UUID
+    assert config["model_uuid"]["type"] == "llm-model-selector"

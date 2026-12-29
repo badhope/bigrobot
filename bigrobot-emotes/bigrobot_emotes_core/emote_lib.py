@@ -257,10 +257,23 @@ class EmoteLib:
             pool = [it for s, it in scored if s == best]
         else:
             pool = pool_all[-60:]
+        recent = set(self._recent[-8:])
+        is_keyword_pick = bool(kw) and kw not in RANDOM_WORDS
         if len(pool) > 1:
-            fresh = [it for it in pool if str(it.get("data") or "") not in self._recent[-8:]]
+            fresh = [it for it in pool if str(it.get("data") or "") not in recent]
             if fresh:
                 pool = fresh
+        if is_keyword_pick and best > 0:
+            # 冷却扩张（来自 MaiBot emoji_system.semantic_match）：最高分池只剩冷却中的图时，
+            # 放宽到分数不低于最高分一半的其它未冷却候选，避免反复发同一张。
+            has_fresh = any(str(it.get("data") or "") not in recent for it in pool)
+            if not has_fresh:
+                alt = [
+                    it for s, it in scored
+                    if 0 < s and s >= best * 0.5 and str(it.get("data") or "") not in recent
+                ]
+                if alt:
+                    pool = alt
         chosen = pool[min(len(pool) - 1, int(self.rng() * len(pool)))]
         self._recent.append(str(chosen.get("data") or ""))
         self._recent = self._recent[-8:]

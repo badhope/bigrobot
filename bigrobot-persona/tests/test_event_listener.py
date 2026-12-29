@@ -206,3 +206,26 @@ def test_image_attach_can_be_disabled():
     _call(listener, events.GroupNormalMessageReceived, ev)
     assert not getattr(ev, "user_message_alter", None)
     assert plugin.stats["images_attached"] == 0
+
+
+def test_agent_context_requested_injects_short_persona():
+    """Agent 路由不走 PromptPreProcessing：改由 AgentContextRequested 提供 ≤1200 字人设摘要。"""
+    plugin, _, listener = _make()
+    assert events.AgentContextRequested in listener.registered_handlers
+    ev = SimpleNamespace(agent_id="a1", trigger="chat", session_name="group_123", context_text="")
+    _call(listener, events.AgentContextRequested, ev)
+    assert ev.context_text
+    assert len(ev.context_text) <= 1200
+    assert PERSONA_MARKER in ev.context_text
+    assert "你是「小满」。" in ev.context_text
+    assert plugin.stats["agent_context"] == 1
+    # 单会话覆盖要生效
+    plugin.set_chat_persona("group_123", "minimal")
+    ev2 = SimpleNamespace(agent_id="a1", trigger="chat", session_name="group_123", context_text="")
+    _call(listener, events.AgentContextRequested, ev2)
+    assert "你是「剪」。" in ev2.context_text
+    # 开关关闭时不写入
+    plugin._legacy_config["inject_enabled"] = False
+    ev3 = SimpleNamespace(agent_id="a1", trigger="chat", session_name="group_123", context_text="")
+    _call(listener, events.AgentContextRequested, ev3)
+    assert ev3.context_text == ""

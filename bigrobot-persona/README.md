@@ -20,7 +20,7 @@ lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 
 插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`persona_edge_level`、`persona_edge_overrides`、`gate_mode`、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
 
-权限：`storage.plugin`、`models.read`、`models.invoke`。
+权限：`storage.plugin`、`models.read`、`models.invoke`、`agent.context`（Agent 管线人设摘要，需部署侧显式授权）。
 
 ## 角色卡结构
 
@@ -112,6 +112,12 @@ lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
 python -m pytest tests -q
 lbp build
 ```
+
+## 已知边界
+
+- **流式回复**：`NormalMessageResponded` 在流式回复下只能观察、不能改写（LangBot 文档）。QQ(aiocqhttp) 默认非流式，正好生效；若在 Discord / WeCom Bot / Mattermost / HTTP Bot 等默认流式或手动开启 `enable-stream-reply` 的平台使用，质量闸门与改写不会生效，请关闭该平台的流式回复。
+- **两条注入路径**：`PromptPreProcessing` 只对 Chat 管线生效（注入完整角色卡）；Agent 路由改听 `AgentContextRequested`，写入 ≤1200 字的人设摘要（`context_text` 上限，超长自动截断），需要在部署侧显式授予 `agent.context` 权限（旧安装升级后要重新授权一次）。
+- `model_uuid` 已改为 `llm-model-selector` 下拉选择器，值仍是模型 UUID，老配置无需迁移。
 
 ## 数据与隐私
 

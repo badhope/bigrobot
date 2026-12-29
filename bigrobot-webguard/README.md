@@ -20,7 +20,7 @@
 
 ```bash
 lbp install dist/badhope-bigrobot-webguard-0.0.4.lbpkg
-pip install -r requirements.txt   # httpx / trafilatura / defusedxml / lxml
+pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx
 ```
 
 权限：无（不需要插件存储，也不调用宿主平台 API）。
