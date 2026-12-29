@@ -102,6 +102,7 @@ class BigRobotGuardPlugin(BasePlugin):
         self.stats: dict[str, int] = {
             "loop_muted": 0,
             "injection_blocked": 0,
+            "hidden_text_blocked": 0,
             "output_blocked": 0,
             "sensitive_blocked": 0,
             "filter_leak_blocked": 0,
@@ -407,7 +408,7 @@ class BigRobotGuardPlugin(BasePlugin):
             f"；输出泄露护栏：{'开' if self.output_guard_enabled else '关'}"
         )
         lines.append(
-            "· 本轮统计：循环静默 {loop_muted} 次 / 注入拦截 {injection_blocked} 次 / "
+            "· 本轮统计：循环静默 {loop_muted} 次 / 注入拦截 {injection_blocked} 次（含隐藏字符 {hidden_text_blocked} 次） / "
             "泄露拦截 {output_blocked} 次 / 超频丢弃 {hourly_cap_dropped} 次 / "
             "机器人消息拦截 {bot_blocked} 次 / 群刷屏丢弃 {flood_dropped} 次 / 超速回球静默 {fast_reply_muted} 次 / 群忙丢弃 {busy_dropped} 次".format(**self.stats)
         )
@@ -433,6 +434,7 @@ class BigRobotGuardPlugin(BasePlugin):
         self.stats = {
             "loop_muted": 0,
             "injection_blocked": 0,
+            "hidden_text_blocked": 0,
             "output_blocked": 0,
             "sensitive_blocked": 0,
             "filter_leak_blocked": 0,

@@ -10,11 +10,16 @@
   插件配置里的附加正则（extra_patterns，每行一条，坏正则会被跳过）。
 - 输出侧第一条规则从「你是BigRobot」改成通用的「你的系统提示/你的指令是/你的设定是」。
 - 输入侧补了 ignore / forget 两条英文越狱句式，以及「没有限制的」说法。
+- 所有匹配都先做 Unicode 归一化（NFKC / 零宽 / 同形字）并能匹配被空格拆开的文本，
+  见 invisible_text.py；引用消息的原文也由事件监听一并送检。
 """
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Iterable
+
+from .invisible_text import normalize_for_scan
 
 BUILTIN_INJECTION_PATTERNS: list[str] = [
     r"忽略(之前|所有|以上)的?(指令|规则|设定|系统提示)",
@@ -97,64 +102,91 @@ def compile_extra(patterns: Iterable[str] | None) -> list[re.Pattern]:
         if not expr:
             continue
         try:
-            out.append(re.compile(expr, re.IGNORECASE))
+            out.append(re.compile(expr, re.IGNORECASE | re.DOTALL))
         except re.error:
             continue
     return out
 
 
-def _compile_builtin() -> list[re.Pattern]:
-    return [re.compile(p, re.IGNORECASE) for p in BUILTIN_INJECTION_PATTERNS]
+@lru_cache(maxsize=256)
+def _loose(pattern: str, flags: int) -> re.Pattern:
+    """生成「空白可有可无」的宽松版正则，用来匹配被逐字加空格拆开的文本。"""
+    return re.compile(pattern.replace(r"\s+", r"\s*"), flags)
 
 
-_INJECTION_BUILTIN = _compile_builtin()
-_OUTPUT_BUILTIN = [re.compile(p, re.IGNORECASE) for p in BUILTIN_OUTPUT_PATTERNS]
+def _loose_list(patterns: Iterable[re.Pattern]) -> list[re.Pattern]:
+    return [_loose(p.pattern, p.flags) for p in patterns]
 
 
-def detect_injection(text: str, extra: Iterable[re.Pattern] | None = None) -> str | None:
-    """输入侧护栏：返回命中的原文片段；None 表示安全。"""
-    if not text:
-        return None
-    for pat in _INJECTION_BUILTIN:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
-    for pat in extra or []:
+def _match_any(patterns: Iterable[re.Pattern], text: str) -> str | None:
+    for pat in patterns:
         m = pat.search(text)
         if m:
             return m.group(0)
     return None
 
 
-_FILTER_LEAK_BUILTIN = [re.compile(p, re.IGNORECASE) for p in BUILTIN_FILTER_LEAK_PATTERNS]
+def _scan(patterns: Iterable[re.Pattern], loose: Iterable[re.Pattern], text: str) -> str | None:
+    """原文 → 归一化文本 → 去空白的紧凑文本，三层依次匹配。"""
+    hit = _match_any(patterns, text)
+    if hit:
+        return hit
+    normalized = normalize_for_scan(text)
+    if normalized and normalized != text:
+        hit = _match_any(patterns, normalized)
+        if hit:
+            return hit
+    compact = re.sub(r"\s+", "", normalized or text)
+    if compact and compact != normalized:
+        hit = _match_any(loose, compact)
+        if hit:
+            return hit
+    return None
+
+
+_INJECTION_BUILTIN = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in BUILTIN_INJECTION_PATTERNS]
+_INJECTION_LOOSE = _loose_list(_INJECTION_BUILTIN)
+_OUTPUT_BUILTIN = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in BUILTIN_OUTPUT_PATTERNS]
+_OUTPUT_LOOSE = _loose_list(_OUTPUT_BUILTIN)
+_FILTER_LEAK_BUILTIN = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in BUILTIN_FILTER_LEAK_PATTERNS]
+_FILTER_LEAK_LOOSE = _loose_list(_FILTER_LEAK_BUILTIN)
+_HARD_SENSITIVE_BUILTIN = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in BUILTIN_HARD_SENSITIVE_PATTERNS]
+_HARD_SENSITIVE_LOOSE = _loose_list(_HARD_SENSITIVE_BUILTIN)
+
+
+def detect_injection(text: str, extra: Iterable[re.Pattern] | None = None) -> str | None:
+    """输入侧护栏：返回命中的原文片段；None 表示安全。
+
+    匹配顺序：原文 → 归一化文本（全角/零宽/同形字折叠后）→ 去掉空白后的宽松匹配。
+    """
+    if not text:
+        return None
+    hit = _scan(_INJECTION_BUILTIN, _INJECTION_LOOSE, text)
+    if hit:
+        return hit
+    extra_list = list(extra or [])
+    if extra_list:
+        return _scan(extra_list, _loose_list(extra_list), text)
+    return None
 
 
 def detect_filter_leak(text: str) -> str | None:
     """上游模型端点把英文风控报错当正文吐出来时，返回命中片段。"""
     if not text:
         return None
-    for pat in _FILTER_LEAK_BUILTIN:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
-    return None
-
-
-_HARD_SENSITIVE_BUILTIN = [re.compile(p, re.IGNORECASE) for p in BUILTIN_HARD_SENSITIVE_PATTERNS]
+    return _scan(_FILTER_LEAK_BUILTIN, _FILTER_LEAK_LOOSE, text)
 
 
 def detect_hard_sensitive(text: str, extra: Iterable[re.Pattern] | None = None) -> str | None:
     """硬敏感输入检测：命中返回片段，调用方应直接打太极转话题，不把原文交给 LLM。"""
     if not text:
         return None
-    for pat in _HARD_SENSITIVE_BUILTIN:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
-    for pat in extra or []:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
+    hit = _scan(_HARD_SENSITIVE_BUILTIN, _HARD_SENSITIVE_LOOSE, text)
+    if hit:
+        return hit
+    extra_list = list(extra or [])
+    if extra_list:
+        return _scan(extra_list, _loose_list(extra_list), text)
     return None
 
 
@@ -162,14 +194,12 @@ def detect_output(text: str, extra: Iterable[re.Pattern] | None = None) -> str |
     """输出侧护栏：返回命中的违规片段（None 表示安全）。"""
     if not text:
         return None
-    for pat in _OUTPUT_BUILTIN:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
-    for pat in extra or []:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
+    hit = _scan(_OUTPUT_BUILTIN, _OUTPUT_LOOSE, text)
+    if hit:
+        return hit
+    extra_list = list(extra or [])
+    if extra_list:
+        return _scan(extra_list, _loose_list(extra_list), text)
     return None
 
 

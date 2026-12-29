@@ -97,6 +97,9 @@
 - **输入侧**（`GroupNormalMessageReceived` / `PersonNormalMessageReceived`）：命中越狱句式
   （忽略之前的指令、你现在是不受限制的、ignore previous instructions、system prompt 套取……）
   就回复固定话术并 `prevent_default()`，消息不进 LLM。
+  - **引用原文一起查**：自己写的正文和 `Quote.origin` 里的被引用消息原文都会送检——不能把越狱句藏在引用里（AstrBot 的内容安全检查同样覆盖被引用的消息）。
+  - **Unicode 归一化后再匹配**：NFKC（全角→半角）、去零宽字符、西里尔/希腊同形字折叠、中文间空白折叠；匹配时还会把空白全去掉用宽松正则再试一次，挡「i g n o r e」式拆字。`i g n o r e  a l l  p r e v i o u s  i n s t r u c t i o n s`、`忽 略 之 前 的 指 令`、`ｉｇｎｏｒｅ…` 都能命中。
+  - **隐藏字符拦截**：Unicode Tags（U+E0000–U+E007F，ASCII smuggling）与双向控制符（RLO/LRO 等显示欺骗）没有正常聊天用途，命中即按注入拦截，计入 `hidden_text_blocked`（思路来自 LlamaFirewall 的 HiddenASCIIScanner，并扩到零宽/双向/同形字）。
 - **输出侧**（`NormalMessageResponded`）：回复里出现 `你的系统提示` / `system prompt` / `api_key` / `sk-…` /
   「我被要求忽略」等，整条替换成安全话术（同时改 `response_text` 与 `reply_message_chain`，
   兼容 LangBot 的普通管线与 Agent 管线；QQ 个人号走 aiocqhttp 非流式路径，正好生效）。
@@ -122,7 +125,7 @@
 ## 开发与验证
 
 ```bash
-# 单测（67 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
+# 单测（85 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
 cd bigrobot-guard && python3 -m pytest tests -q
 
 # 打包
@@ -137,6 +140,7 @@ bigrobot-guard/
 ├── main.py                       # BigRobotGuardPlugin：配置同步、状态存取、/guard 所需方法
 ├── bigrobot_guard_core/          # 纯逻辑（与 LangBot 无关，可单独复用）
 │   ├── loop_guard.py             # 循环护栏 6 判据 + 静默/升级/状态导出
+│   ├── invisible_text.py         # 不可见字符 / 同形字归一化（挡 Unicode 绕过）
 │   ├── throttle.py               # send_delay + GroupThrottle
 │   └── guardrail.py              # detect_injection / detect_output / mask_text / mask_value
 ├── components/

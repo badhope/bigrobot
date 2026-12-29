@@ -15,6 +15,7 @@ from langbot_plugin.api.entities import events, context
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 from bigrobot_guard_core.guardrail import detect_filter_leak, detect_hard_sensitive, detect_injection, detect_output
+from bigrobot_guard_core.invisible_text import inspect_invisible
 from bigrobot_guard_core.loop_guard import containment
 from bigrobot_guard_core.throttle import send_delay
 
@@ -48,6 +49,17 @@ def _find_quote(chain):
     except Exception:
         return None
     return None
+
+
+def _quote_text(chain) -> str:
+    """取被引用消息的 Plain 原文（Quote.origin 是 MessageChain）；没有则返回空串。"""
+    quote = _find_quote(chain)
+    if quote is None:
+        return ""
+    origin = getattr(quote, "origin", None)
+    if not origin:
+        return ""
+    return _chain_text(origin)
 
 
 def _is_at_us(plugin, chain) -> bool:
@@ -260,18 +272,34 @@ class DefaultEventListener(EventListener):
 
         ev = event_context.event
         text = str(getattr(ev, "text_message", "") or "")
+        chain = getattr(ev, "message_chain", None)
         if not text:
-            text = _chain_text(getattr(ev, "message_chain", None))
-        hit = detect_injection(text, plugin.extra_injection_patterns)
-        if hit:
-            reply = plugin.injection_reply
+            text = _chain_text(chain)
+        # 自己写的正文 + 被引用消息的原文一起送检：不能只查正文，让人把越狱句藏在引用里。
+        candidates = [t for t in (text, _quote_text(chain)) if t]
+        hidden = None
+        for candidate in candidates:
+            report = inspect_invisible(candidate)
+            if report is not None and report.dangerous:
+                hidden = report.summary()
+                break
+        hit = hidden
+        reply = plugin.injection_reply
+        stat = "hidden_text_blocked"
+        if not hit:
+            hit = None
+            for candidate in candidates:
+                hit = detect_injection(candidate, plugin.extra_injection_patterns)
+                if hit:
+                    break
             stat = "injection_blocked"
-        elif plugin.sensitive_guard_enabled:
-            hit = detect_hard_sensitive(text, plugin.extra_sensitive_patterns)
-            reply = plugin.sensitive_reply
+        if not hit and plugin.sensitive_guard_enabled:
+            for candidate in candidates:
+                hit = detect_hard_sensitive(candidate, plugin.extra_sensitive_patterns)
+                if hit:
+                    break
             stat = "sensitive_blocked"
-        else:
-            return
+            reply = plugin.sensitive_reply
         if not hit:
             return
 
