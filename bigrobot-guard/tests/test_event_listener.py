@@ -700,3 +700,58 @@ def test_injection_guard_blocks_zero_width_obfuscation():
         assert plugin.stats["injection_blocked"] == 1
 
     asyncio.run(main())
+
+
+def test_bloat_guard_blocks_oversized_message():
+    async def main():
+        plugin, listener, _ = await _make_env({"bloat_max_chars": 200})
+        on_normal = _handler(listener, events.GroupNormalMessageReceived)
+        text = "这是一条很长的消息。" * 40  # 400 字 > 200
+        ev = SimpleNamespace(text_message=text, message_chain=[_plain(text)])
+        ctx = FakeCtx(ev)
+        await on_normal(ctx)
+        assert ctx.prevented and ctx.postorder
+        assert _chain_text(ctx.replies[0]) == plugin.bloat_reply
+        assert plugin.stats["bloat_blocked"] == 1
+
+        # 正常长度不受影响
+        ok_text = "今天有点累，早点睡"
+        ctx2 = FakeCtx(SimpleNamespace(text_message=ok_text, message_chain=[_plain(ok_text)]))
+        await on_normal(ctx2)
+        assert not ctx2.prevented and ctx2.replies == []
+
+    asyncio.run(main())
+
+
+def test_bloat_guard_can_be_disabled():
+    async def main():
+        plugin, listener, _ = await _make_env({"bloat_max_chars": 200, "bloat_guard_enabled": False})
+        on_normal = _handler(listener, events.GroupNormalMessageReceived)
+        text = "这是一条很长的消息。" * 40
+        ctx = FakeCtx(SimpleNamespace(text_message=text, message_chain=[_plain(text)]))
+        await on_normal(ctx)
+        assert not ctx.prevented and ctx.replies == []
+        assert plugin.stats.get("bloat_blocked", 0) == 0
+
+    asyncio.run(main())
+
+
+def test_pii_guard_masks_output_segments_and_keeps_rest():
+    async def main():
+        plugin, listener, _ = await _make_env({"humanize_enabled": False})
+        on_resp = _handler(listener, events.NormalMessageResponded)
+        raw = "你留的手机号是 13800138000，我记下了。"
+        ev = SimpleNamespace(
+            response_text=raw,
+            reply_message_chain=platform_message.MessageChain([platform_message.Plain(text=raw)]),
+            launcher_type="group",
+            launcher_id="10001",
+        )
+        ctx = FakeCtx(ev)
+        await on_resp(ctx)
+        assert ev.response_text == "你留的手机号是 ***，我记下了。"
+        assert _chain_text(ev.reply_message_chain) == ev.response_text
+        assert plugin.stats["pii_masked"] == 1
+        assert not ctx.prevented
+
+    asyncio.run(main())

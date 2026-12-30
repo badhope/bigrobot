@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-guard
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.15
+  version: 0.0.16
   description:
     en_US: 'Guard rails ported from BigRobot: bot-to-bot loop guard, human-like send pacing, and prompt-injection / leak guard for QQ group chats.'
     zh_Hans: '从 BigRobot 移植的群聊护栏：乒乓循环检测、拟人发送节流、提示词注入与泄露防护。'
@@ -263,6 +263,46 @@ spec:
         zh_Hans: '命中注入护栏时回复给用户的固定话术。'
       default: '这个话题就到此为止吧。有别的想聊的，随时开口。'
       required: false
+    - name: bloat_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable context-bloat guard (input)
+        zh_Hans: 开启输入侧上下文膨胀拦截
+      description:
+        en_US: 'Reject overly long, low-entropy or heavily repeated messages before they reach the LLM (context-bloat / prompt-flood defense).'
+        zh_Hans: '在进 LLM 前打回超长、低熵或大量重复填充的消息，防止挤占 prompt 预算、冲淡系统提示（context bloat 防护）。'
+      default: true
+      required: true
+    - name: bloat_max_chars
+      type: integer
+      label:
+        en_US: Max message length (chars)
+        zh_Hans: 单条消息长度上限（字符）
+      description:
+        en_US: 'Messages longer than this are rejected as context bloat. Minimum 200.'
+        zh_Hans: '超过这个长度的消息按上下文膨胀打回；最小 200。'
+      default: 4000
+      required: false
+    - name: bloat_min_chars
+      type: integer
+      label:
+        en_US: Min length for entropy checks
+        zh_Hans: 熵/重复检查的最小长度
+      description:
+        en_US: 'Entropy, repetition and long-run checks only run on messages at least this long (short messages only hit the length cap). Minimum 20.'
+        zh_Hans: '只有长度达到这个值的消息才做熵、重复率、单字符连段检查；短消息只看长度上限。最小 20。'
+      default: 120
+      required: false
+    - name: bloat_reply
+      type: string
+      label:
+        en_US: Context-bloat reject reply
+        zh_Hans: 上下文膨胀拦截时的回复话术
+      description:
+        en_US: 'Canned reply when a context-bloat message is rejected.'
+        zh_Hans: '命中上下文膨胀拦截时回复给用户的固定话术。'
+      default: '这条消息有点长，精简一下再发一次？'
+      required: false
     - name: sensitive_guard_enabled
       type: boolean
       label:
@@ -323,6 +363,16 @@ spec:
         zh_Hans: '命中输出侧护栏时替换成的固定话术。'
       default: '这个话题先聊到这吧。'
       required: false
+    - name: pii_guard_enabled
+      type: boolean
+      label:
+        en_US: Enable PII masking (output)
+        zh_Hans: 开启输出侧 PII 脱敏
+      description:
+        en_US: 'Mask mainland phone numbers, 18-digit ID numbers, email addresses and Luhn-valid bank card numbers in replies with ***.'
+        zh_Hans: '把回复里的手机号、18 位身份证号、邮箱、通过 Luhn 校验的银行卡号替换成 ***（只遮片段，不改整条回复）。'
+      default: true
+      required: true
     - name: extra_injection_patterns
       type: text
       label:

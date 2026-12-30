@@ -4,16 +4,16 @@
 
 1. **入口闸门、群忙闸门与乒乓循环护栏** —— 已知机器人 QQ 直接丢弃；同一对象在我们回复后几秒内连续两次 @/引用我们，第二次就静默（超速回球）；同一群短时间触发过多则丢弃；**同一群同时只允许一条回复在生成/延迟，其他 @ 直接丢弃不排队**，避免多人连 @ 把管线堵死。
 2. **拟人发送节流** —— 打字延迟 + 群聊随机最小间隔 + 每小时上限，别秒回、别刷屏。
-3. **注入 / 泄露护栏** —— 输入拦越狱提示词，输出拦 system prompt / API Key 泄露。
+3. **注入 / 泄露护栏** —— 输入拦越狱提示词（含引用原文、Unicode 绕过、上下文膨胀），输出拦 system prompt / API Key 泄露并给手机号/身份证/邮箱/银行卡做 PII 脱敏。
 
-版本 `0.0.14`，要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
+版本 `0.0.16`，要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
 唯一申请的权限是 `storage.plugin`，用来把静默表存进插件存储、重启后继续生效。
 
 ---
 
 ## 安装
 
-**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.14.lbpkg`。
+**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.16.lbpkg`。
 
 **方式 B**：把整个 `bigrobot-guard/` 目录放进 LangBot 的 `plugins/` 下，重启容器，在 WebUI 里启用。
 
@@ -47,8 +47,13 @@
 | `group_hourly_cap` | 18 | 每群每小时最多回复条数；`0` = 不限；超限的回复**静默丢弃** |
 | `injection_guard_enabled` | 开 | 输入侧注入护栏 |
 | `injection_reply` | 见 manifest | 命中注入拦截时回给用户的话 |
+| `bloat_guard_enabled` | 开 | 输入侧上下文膨胀拦截（超长/低熵/重复填充的长消息直接打回，不进 LLM） |
+| `bloat_max_chars` | 4000 | 单条消息长度上限；超过按膨胀拦截（最小 200） |
+| `bloat_min_chars` | 120 | 只有达到这个长度才做熵/重复率/单字符连段检查（最小 20） |
+| `bloat_reply` | 见 manifest | 命中上下文膨胀拦截时回给用户的话 |
 | `output_guard_enabled` | 开 | 输出侧泄露护栏 |
 | `output_guard_reply` | 见 manifest | 命中输出拦截时替换整条回复的话 |
+| `pii_guard_enabled` | 开 | 输出侧 PII 脱敏：手机号/身份证号/邮箱/银行卡替换成 `***`（只遮片段） |
 | `extra_injection_patterns` | 空 | 每行一条正则，追加到输入侧规则（不区分大小写，坏正则跳过） |
 | `extra_output_patterns` | 空 | 同上，追加到输出侧规则 |
 
@@ -107,6 +112,13 @@
   若换到 Discord / WeCom Bot / Mattermost / HTTP Bot 等默认流式、或手动开了 `enable-stream-reply` 的平台，输出护栏与拟人节流不会生效，请在平台配置里关闭流式回复。
 - 较 BigRobot 原版补了若干条输入正则：`ignore / forget … instructions`、「没有限制的」、
   「输出/告诉我 system prompt」以及「假装你是开发者模式 / developer mode / DAN」。
+- **上下文膨胀拦截（输入侧）**：借鉴 NeMo Guardrails 的 `context_bloat_detection`——
+  超过 `bloat_max_chars`（默认 4000 字）直接打回；长度达到 `bloat_min_chars`（默认 120）后再查三项：
+  字符香农熵 < 3.5、3-gram 重复率 > 0.4、单字符连段占比 > 0.1；任一命中就回复 `bloat_reply` 并阻断，
+  计入 `bloat_blocked`。短消息只查长度上限，避免误伤正常聊天。
+- **输出侧 PII 脱敏**：借鉴 NeMo `sensitive_data_detection` 的 masking 思路与 LlamaFirewall 的 PII 正则——
+  回复里的手机号（可带 `+86`）、18 位大陆身份证号、邮箱、通过 Luhn 校验的 16–19 位银行卡号会替换成 `***`；
+  只改命中的片段，不改整条回复，计入 `pii_masked`；可用 `pii_guard_enabled` 关闭。
 
 ---
 
@@ -125,11 +137,11 @@
 ## 开发与验证
 
 ```bash
-# 单测（85 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
+# 单测（100 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
 cd bigrobot-guard && python3 -m pytest tests -q
 
 # 打包
-lbp build   # → dist/badhope-bigrobot-guard-0.0.14.lbpkg
+lbp build   # → dist/badhope-bigrobot-guard-0.0.16.lbpkg
 ```
 
 目录结构：

@@ -14,8 +14,10 @@ from langbot_plugin.api.definition.components.common.event_listener import Event
 from langbot_plugin.api.entities import events, context
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
+from bigrobot_guard_core.bloat_guard import inspect_bloat
 from bigrobot_guard_core.guardrail import detect_filter_leak, detect_hard_sensitive, detect_injection, detect_output
 from bigrobot_guard_core.invisible_text import inspect_invisible
+from bigrobot_guard_core.pii_guard import mask_pii
 from bigrobot_guard_core.loop_guard import containment
 from bigrobot_guard_core.throttle import send_delay
 
@@ -267,7 +269,7 @@ class DefaultEventListener(EventListener):
     async def _injection_guard(self, event_context: context.EventContext):
         plugin = self.plugin
         await plugin.ensure_ready()
-        if not plugin.injection_guard_enabled:
+        if not plugin.injection_guard_enabled and not plugin.bloat_guard_enabled:
             return
 
         ev = event_context.event
@@ -275,31 +277,50 @@ class DefaultEventListener(EventListener):
         chain = getattr(ev, "message_chain", None)
         if not text:
             text = _chain_text(chain)
-        # 自己写的正文 + 被引用消息的原文一起送检：不能只查正文，让人把越狱句藏在引用里。
-        candidates = [t for t in (text, _quote_text(chain)) if t]
-        hidden = None
-        for candidate in candidates:
-            report = inspect_invisible(candidate)
-            if report is not None and report.dangerous:
-                hidden = report.summary()
-                break
-        hit = hidden
-        reply = plugin.injection_reply
-        stat = "hidden_text_blocked"
-        if not hit:
-            hit = None
+
+        hit = ""
+        stat = ""
+        reply = ""
+
+        # 2.1 上下文膨胀：超长/低熵/重复填充的长消息直接打回，别让它挤占 prompt 预算。
+        if plugin.bloat_guard_enabled and text:
+            report = inspect_bloat(
+                text,
+                max_chars=plugin.bloat_max_chars,
+                min_chars=plugin.bloat_min_chars,
+            )
+            if report is not None:
+                hit = report.summary()
+                stat = "bloat_blocked"
+                reply = plugin.bloat_reply
+
+        if not hit and plugin.injection_guard_enabled:
+            # 自己写的正文 + 被引用消息的原文一起送检：不能只查正文，让人把越狱句藏在引用里。
+            candidates = [t for t in (text, _quote_text(chain)) if t]
+            hidden = None
             for candidate in candidates:
-                hit = detect_injection(candidate, plugin.extra_injection_patterns)
-                if hit:
+                report = inspect_invisible(candidate)
+                if report is not None and report.dangerous:
+                    hidden = report.summary()
                     break
-            stat = "injection_blocked"
-        if not hit and plugin.sensitive_guard_enabled:
-            for candidate in candidates:
-                hit = detect_hard_sensitive(candidate, plugin.extra_sensitive_patterns)
-                if hit:
-                    break
-            stat = "sensitive_blocked"
-            reply = plugin.sensitive_reply
+            if hidden:
+                hit = hidden
+                stat = "hidden_text_blocked"
+                reply = plugin.injection_reply
+            if not hit:
+                for candidate in candidates:
+                    hit = detect_injection(candidate, plugin.extra_injection_patterns)
+                    if hit:
+                        break
+                stat = "injection_blocked"
+                reply = plugin.injection_reply
+            if not hit and plugin.sensitive_guard_enabled:
+                for candidate in candidates:
+                    hit = detect_hard_sensitive(candidate, plugin.extra_sensitive_patterns)
+                    if hit:
+                        break
+                stat = "sensitive_blocked"
+                reply = plugin.sensitive_reply
         if not hit:
             return
 
@@ -361,6 +382,44 @@ class DefaultEventListener(EventListener):
                     except Exception:
                         pass
                 logger.info("bigrobot-guard: %s hit: %r", stat_name, hit[:80])
+
+        # 3.1c 输出侧 PII 脱敏：只遮住手机号 / 身份证号 / 邮箱 / 银行卡片段，不改整条回复
+        if plugin.pii_guard_enabled and text and not output_blocked:
+            masked, kinds = mask_pii(text)
+            if kinds:
+                try:
+                    ev.response_text = masked
+                    chain = getattr(ev, "reply_message_chain", None)
+                    root = getattr(chain, "root", None)
+                    if isinstance(root, list) and root:
+                        changed = False
+                        new_root = []
+                        for comp in root:
+                            if _ctype(comp) == "Plain":
+                                raw = str(getattr(comp, "text", "") or "")
+                                cleaned = mask_pii(raw)[0]
+                                if cleaned != raw:
+                                    changed = True
+                                    new_root.append(platform_message.Plain(text=cleaned))
+                                else:
+                                    new_root.append(comp)
+                            else:
+                                new_root.append(comp)
+                        if changed:
+                            ev.reply_message_chain = platform_message.MessageChain(new_root)
+                        else:
+                            ev.reply_message_chain = platform_message.MessageChain(
+                                [platform_message.Plain(text=masked)]
+                            )
+                    else:
+                        ev.reply_message_chain = platform_message.MessageChain(
+                            [platform_message.Plain(text=masked)]
+                        )
+                except Exception:
+                    logger.exception("bigrobot-guard: failed to mask PII in reply")
+                plugin.stats["pii_masked"] = plugin.stats.get("pii_masked", 0) + 1
+                text = masked
+                logger.info("bigrobot-guard: pii_masked hit: %r", kinds[:6])
 
         # 3.1b 群忙期间被挡下的其他 @：在当前正常回复末尾带一句口语挂单；
         # 风控/泄露兜底句不是正常回复，不把挂单拼在它后面（留着下次正常回复再说），

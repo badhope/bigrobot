@@ -44,6 +44,7 @@ DEFAULT_INJECTION_REPLY = "这个话题就到此为止吧。有别的想聊的�
 DEFAULT_OUTPUT_GUARD_REPLY = "这个话题先聊到这吧。"
 DEFAULT_SENSITIVE_REPLY = "这话题不在今天的发布会议程里，跳过。换点能聊的，聊吃的、聊技术、聊乐子都行。"
 DEFAULT_FILTER_LEAK_REPLY = "这题被风控拦了，换个问法。"
+DEFAULT_BLOAT_REPLY = "这条消息有点长，精简一下再发一次？"
 
 
 def _as_bool(value, default: bool) -> bool:
@@ -103,6 +104,8 @@ class BigRobotGuardPlugin(BasePlugin):
             "loop_muted": 0,
             "injection_blocked": 0,
             "hidden_text_blocked": 0,
+            "bloat_blocked": 0,
+            "pii_masked": 0,
             "output_blocked": 0,
             "sensitive_blocked": 0,
             "filter_leak_blocked": 0,
@@ -148,6 +151,11 @@ class BigRobotGuardPlugin(BasePlugin):
         self.extra_sensitive_patterns: list[re.Pattern] = []
         self.extra_injection_patterns: list[re.Pattern] = []
         self.extra_output_patterns: list[re.Pattern] = []
+        self.bloat_guard_enabled = True
+        self.bloat_max_chars = 4000
+        self.bloat_min_chars = 120
+        self.bloat_reply = DEFAULT_BLOAT_REPLY
+        self.pii_guard_enabled = True
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -205,6 +213,11 @@ class BigRobotGuardPlugin(BasePlugin):
         self.extra_output_patterns = compile_extra(
             str(cfg.get("extra_output_patterns") or "").splitlines()
         )
+        self.bloat_guard_enabled = _as_bool(cfg.get("bloat_guard_enabled"), True)
+        self.bloat_max_chars = max(200, _as_int(cfg.get("bloat_max_chars"), 4000))
+        self.bloat_min_chars = max(20, _as_int(cfg.get("bloat_min_chars"), 120))
+        self.bloat_reply = str(cfg.get("bloat_reply") or DEFAULT_BLOAT_REPLY)
+        self.pii_guard_enabled = _as_bool(cfg.get("pii_guard_enabled"), True)
 
     async def ensure_ready(self) -> None:
         """事件处理入口统一调用：刷新配置 + 首次读插件存储。"""
@@ -409,7 +422,7 @@ class BigRobotGuardPlugin(BasePlugin):
         )
         lines.append(
             "· 本轮统计：循环静默 {loop_muted} 次 / 注入拦截 {injection_blocked} 次（含隐藏字符 {hidden_text_blocked} 次） / "
-            "泄露拦截 {output_blocked} 次 / 超频丢弃 {hourly_cap_dropped} 次 / "
+            "上下文膨胀拦截 {bloat_blocked} 次 / 泄露拦截 {output_blocked} 次 / PII 脱敏 {pii_masked} 次 / 超频丢弃 {hourly_cap_dropped} 次 / "
             "机器人消息拦截 {bot_blocked} 次 / 群刷屏丢弃 {flood_dropped} 次 / 超速回球静默 {fast_reply_muted} 次 / 群忙丢弃 {busy_dropped} 次".format(**self.stats)
         )
         return "\n".join(lines)
@@ -435,6 +448,8 @@ class BigRobotGuardPlugin(BasePlugin):
             "loop_muted": 0,
             "injection_blocked": 0,
             "hidden_text_blocked": 0,
+            "bloat_blocked": 0,
+            "pii_masked": 0,
             "output_blocked": 0,
             "sensitive_blocked": 0,
             "filter_leak_blocked": 0,
