@@ -755,3 +755,25 @@ def test_pii_guard_masks_output_segments_and_keeps_rest():
         assert not ctx.prevented
 
     asyncio.run(main())
+
+
+def test_on_installation_revoked_cancels_watchdogs_and_clears_busy_state():
+    async def main():
+        plugin, _, _ = await _make_env()
+        plugin.mark_busy(True, "10001")
+        plugin._pending_names["g:10001"] = ["x"]
+
+        async def sleeper():
+            await asyncio.sleep(100)
+
+        task = asyncio.create_task(sleeper())
+        plugin._watch_tasks.add(task)
+        await asyncio.sleep(0)
+        await plugin.on_installation_revoked(None)
+        assert task.cancelled()
+        assert plugin._watch_tasks == set()
+        assert plugin._busy_until == {} and plugin._busy_seq == {}
+        assert plugin._pending_names == {}
+        assert plugin.is_busy(True, "10001") is False
+
+    asyncio.run(main())

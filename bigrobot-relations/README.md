@@ -128,3 +128,5 @@ lbp build
 - `add_note` 增加近似重复合并（字符级相似度 ≥ 0.82 且长度相近时替换旧条目标印记「合并更新」），完全相同的条目不重复记；
 - 新增 `RelationsStore.search_memories()`：当前会话内的关键词召回（成员印象 / 外号 / 群备注），整串命中加权 + 中文二元组打分 + 最近更新排序；
 - 新增 `/印象 搜 <关键词>` 命令与 `recall_memory` LLM 工具；`stats` 增加 `notes_merged` / `recalls`。
+
+- 0.0.9：实现 LangBot `on_installation_revoked` 生命周期钩子，插件停用/卸载/升级时取消尚未触发的延迟落盘任务（测试 38 passed）。

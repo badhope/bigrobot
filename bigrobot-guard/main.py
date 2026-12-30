@@ -164,6 +164,19 @@ class BigRobotGuardPlugin(BasePlugin):
         # 每次事件处理前都会再 sync_config()。
         self.sync_config()
 
+    async def on_installation_revoked(self, binding=None) -> None:
+        """插件被停用/卸载/升级时撤掉超时兜底看门狗与忙碌态（避免卸载后还往群里发消息）。"""
+        tasks = list(self._watch_tasks)
+        self._watch_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._busy_until.clear()
+        self._busy_seq.clear()
+        self._pending_names.clear()
+
     # ------------------------------------------------------------------ config
 
     def sync_config(self) -> None:

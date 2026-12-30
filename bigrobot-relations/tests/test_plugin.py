@@ -178,3 +178,17 @@ def test_recall_memory_tool_and_command(plugin):
     ctx.crt_params = []
     empty = _run(collect())
     assert "用法" in empty
+
+
+def test_on_installation_revoked_cancels_pending_debounced_persist(plugin):
+    async def main():
+        plugin.record_group_message("100", "2001", "小林", group_name="测试群")
+        plugin.schedule_persist()
+        task = plugin._pending_flush
+        assert task is not None and not task.done()
+        await plugin.on_installation_revoked(None)
+        assert plugin._pending_flush is None
+        assert task.cancelled()
+        assert plugin._test_storage == {}  # 卸载清理不掉写，也不留悬挂任务
+
+    _run(main())

@@ -423,3 +423,26 @@ def test_auto_laugh_attaches_to_casual_reply_only(tmp_path):
         assert all(kind != "Image" for kind, *_ in chain_summary(ev3.reply_message_chain))
 
     asyncio.run(main())
+
+
+def test_on_installation_revoked_cancels_pending_part_tasks():
+    plugin, _ = _make()
+
+    async def main():
+        sent = []
+
+        class Ctx:
+            async def reply(self, chain):
+                sent.append(chain)
+
+        plugin.split_interval_s = 5.0
+        chains = [[SimpleNamespace(type="Plain", text="a")], [SimpleNamespace(type="Plain", text="b")]]
+        plugin.spawn_extra_parts(Ctx(), chains)
+        tasks = list(plugin._tasks)
+        assert len(tasks) == 1 and not tasks[0].done()
+        await plugin.on_installation_revoked(None)
+        assert plugin._tasks == set()
+        assert tasks[0].cancelled()
+        assert sent == []
+
+    asyncio.run(main())

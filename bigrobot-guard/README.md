@@ -178,3 +178,7 @@ bigrobot-guard/
 ---
 
 MIT License · 移植自 [badhope/bigrobot](https://github.com/badhope/bigrobot)
+
+## 生命周期
+
+- 0.0.17：实现 `on_installation_revoked`，插件停用/卸载/升级时取消超时兜底看门狗任务并清空忙碌态/待发提示，避免卸载后还往群里发消息（测试 101 passed）。

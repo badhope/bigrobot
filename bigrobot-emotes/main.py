@@ -87,6 +87,16 @@ class BigRobotEmotesPlugin(BasePlugin):
     async def initialize(self) -> None:
         self.sync_config()
 
+    async def on_installation_revoked(self, binding=None) -> None:
+        """插件被停用/卸载/升级时取消尚未发完的分段气泡任务，避免卸载后继续往群里发消息。"""
+        tasks = list(self._tasks)
+        self._tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     def sync_config(self) -> None:
         cfg = self.get_config() or {}
         self.tool_enabled = _as_bool(cfg.get("tool_enabled"), True)

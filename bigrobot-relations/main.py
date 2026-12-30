@@ -117,6 +117,17 @@ class BigRobotRelationsPlugin(BasePlugin):
     async def initialize(self) -> None:
         self.sync_config()
 
+    async def on_installation_revoked(self, binding=None) -> None:
+        """插件被停用/卸载/升级时取消尚未触发的延迟落盘任务（SDK 不会替我们回收后台任务）。"""
+        task = self._pending_flush
+        self._pending_flush = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
     def sync_config(self) -> None:
         cfg = self.get_config() or {}
         self.inject_enabled = _as_bool(cfg.get("inject_enabled"), True)
