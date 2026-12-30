@@ -325,6 +325,23 @@ class BigRobotRelationsPlugin(BasePlugin):
             await self.persist(force=True)
         return ok, msg if ok else f"没记上：{msg}"
 
+    async def recall_memories(self, scope_id, query: str, limit: int = 6) -> list[dict]:
+        items = self.store.search_memories(scope_id, query, limit=limit)
+        if items:
+            self._touch()
+            await self.persist(force=True)
+        return items
+
+    async def recall_memories_tool(self, scope_id, query: str, limit: int = 6) -> str:
+        items = await self.recall_memories(scope_id, query, limit)
+        return json.dumps({
+            "ok": True,
+            "query": _s(query),
+            "count": len(items),
+            "items": items,
+            "text": self.store.format_recall(items, query),
+        }, ensure_ascii=False)
+
     async def admin_forget(self, scope_id, query: str) -> bool:
         target = self.store.find_member(scope_id, query)
         if target is None:
@@ -483,5 +500,6 @@ class BigRobotRelationsPlugin(BasePlugin):
             f"按需拉取历史：{'开' if self.history_fetch_enabled else '关'}（最多 {self.history_fetch_max_messages} 条）；"
             f"同群展示上限：{self.max_other_peers} 人；单条注入上限：{self.max_inject_chars} 字",
             "群友命令：/印象、/印象 加 <内容>、/印象 外号 <外号>、/印象 删 <序号>、/印象 清空",
+            "群友命令还有：/印象 搜 <关键词>（按关键词召回本群相关印象）",
             "管理员：/印象 名单、/印象 给 <QQ或群昵称> <内容>、/印象 群加 <内容>、/印象 群删 <序号>、/印象 忘 <QQ或群昵称>",
         ])

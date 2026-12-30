@@ -17,6 +17,7 @@ _HELP = (
     "• /印象 删 <序号> —— 删掉自己的一条印象\n"
     "• /印象 清空 —— 清空自己的印象和外号\n"
     "• /印象 群 —— 看本群备注\n"
+    "• /印象 搜 <关键词> —— 按关键词召回本群相关印象\n"
     "管理员：/印象 名单、/印象 给 <QQ或群昵称> <内容>、/印象 群加 <内容>、/印象 群删 <序号>、/印象 忘 <QQ或群昵称>"
 )
 
@@ -57,6 +58,17 @@ class Impression(Command):
                 yield CommandReturn(text=f"记下了：{msg}。以后别自己装不认识啊。")
             else:
                 yield CommandReturn(text=f"没记上：{msg}")
+
+        @self.subcommand(name="搜", help="按关键词召回本群相关印象", usage="印象 搜 <关键词>")
+        async def recall(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            await self.plugin.ensure_ready()
+            scope, uid, _ = _session_identity(getattr(context, "session", None))
+            query = _join_tail(list(context.crt_params or []))
+            if not query:
+                yield CommandReturn(text="用法：/印象 搜 <关键词>，比如 /印象 搜 美式")
+                return
+            items = await self.plugin.recall_memories(scope, query)
+            yield CommandReturn(text=self.plugin.store.format_recall(items, query))
 
         @self.subcommand(name="外号", help="记一个自己的外号", usage="印象 外号 <外号>")
         async def alias(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:

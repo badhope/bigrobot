@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: recall_memory
+  label:
+    en_US: Recall peer memory
+    zh_Hans: 检索群友印象
+  description:
+    en_US: 'Search the current group/private session memory (peer impressions, aliases, group notes) by keyword when someone asks who likes/does something or what was remembered about a peer. Only searches memory notes, not raw chat history; use fetch_group_history for raw messages.'
+    zh_Hans: '按关键词检索当前群/私聊内的印象记忆（群友印象、外号、群备注）。当有人问“谁喜欢/谁做过什么”或想确认之前记过的群友信息时调用；只搜印象笔记，不搜聊天原文；要看原始群消息请用 fetch_group_history。'
+spec:
+  parameters:
+    type: object
+    properties:
+      query:
+        type: string
+        description: 'Keyword or short phrase to search in current-session peer memories, e.g. “美式” or “篮球”.'
+      limit:
+        type: integer
+        description: 'Max number of memory items to return, 1-8. Default 6.'
+        minimum: 1
+        maximum: 8
+        default: 6
+    required:
+    - query
+    additionalProperties: false
+  llm_prompt: |
+    只在用户问“谁喜欢/谁做过……”“之前记过谁……”“大家对什么有印象”或你想确认某人的长期偏好时调用 recall_memory。
+    它只在当前群/私聊的印象卡与群备注里按关键词检索，不返回聊天原文；要回看群聊消息请调用 fetch_group_history。
+    query 用简短关键词（如“美式”“篮球”），不要整句问题。
+    返回 {"ok": true, "count": N, "items": [...], "text": "..."}：只根据 items/text 里真实存在的印象回答，没找到就直说没记过，不要编。
+execution:
+  python:
+    path: recall_memory.py
+    attr: RecallMemory

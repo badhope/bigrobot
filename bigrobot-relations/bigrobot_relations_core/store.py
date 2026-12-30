@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import re
 import time
 
@@ -22,6 +23,9 @@ MAX_RECENT_GROUPS = 80
 MAX_RECENT_MESSAGES = 30
 RECENT_TEXT_MAX = 120
 RECENT_INJECT_CHARS = 2400
+MERGE_RATIO = 0.82          # 相近印象合并阈值（字符级相似度）
+MERGE_MIN_LEN = 4           # 太短的词不参与合并，避免「美式」吞掉「喜欢喝美式」
+MAX_RECALL_RESULTS = 8
 
 # 明显是「想往系统提示里塞指令」或「隐私凭据」的内容不记。
 _BAD_NOTE_PATTERNS = [
@@ -108,6 +112,33 @@ def _short_list(items: list[str], limit: int) -> str:
     return "；".join(items[:limit])
 
 
+def _norm_for_merge(text: str) -> str:
+    """合并比较用的规范形：去掉空白与标点，保留中英文数字。"""
+    return re.sub(r"[\s\W_]+", "", str(text or "").lower())
+
+
+def _query_terms(query: str) -> list[str]:
+    """把查询拆成检索词：英文/数字词 + 中文二元组（兼容「喝美式」这类短查询）。"""
+    q = _s(query).lower()
+    terms: list[str] = []
+    for token in re.findall(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]+", q):
+        if re.match(r"[\u4e00-\u9fff]", token):
+            if len(token) <= 2:
+                terms.append(token)
+            else:
+                terms.extend(token[i:i + 2] for i in range(len(token) - 1))
+        else:
+            terms.append(token)
+    # 去重保持顺序
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in terms:
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
 class RelationsStore:
     """可 JSON 持久化的群友印象库。"""
 
@@ -123,6 +154,8 @@ class RelationsStore:
             "group_notes_added": 0,
             "injected": 0,
             "recent_recorded": 0,
+            "notes_merged": 0,
+            "recalls": 0,
         }
 
     # ------------------------------------------------------------------ persistence
@@ -406,12 +439,40 @@ class RelationsStore:
         notes = member.setdefault("notes", [])
         if any(text == n for n in notes):
             return False, "这句已经记过了"
+        # 近似重复（Mem0 的 UPDATE 语义）：相近的一句直接替换旧印象，不占新名额。
+        merged_idx = self._find_similar_note(notes, text)
+        if merged_idx is not None:
+            notes[merged_idx] = text
+            member["updated"] = time.time()
+            self.stats["notes_merged"] = self.stats.get("notes_merged", 0) + 1
+            return True, f"{text}（合并更新）"
         if len(notes) >= max(1, min(int(max_notes), MAX_NOTES)):
             return False, f"印象记满 {len(notes)} 条了，先用 /印象 删 <序号> 清一条"
         notes.append(text)
         member["updated"] = time.time()
         self.stats["notes_added"] = self.stats.get("notes_added", 0) + 1
         return True, text
+
+    @staticmethod
+    def _find_similar_note(notes: list[str], text: str) -> int | None:
+        """找最相近的一条旧印象下标；带标点/空白差异的完全同名也算相近。"""
+        norm_new = _norm_for_merge(text)
+        if len(norm_new) < MERGE_MIN_LEN:
+            return None
+        best_idx, best_ratio = None, 0.0
+        for i, old in enumerate(notes):
+            norm_old = _norm_for_merge(old)
+            if not norm_old or len(norm_old) < MERGE_MIN_LEN:
+                continue
+            if norm_old == norm_new:
+                return i
+            # 长度差太大不合并，防止短词被长句吞掉
+            if min(len(norm_old), len(norm_new)) / max(len(norm_old), len(norm_new)) < 0.6:
+                continue
+            ratio = difflib.SequenceMatcher(None, norm_old, norm_new).ratio()
+            if ratio >= MERGE_RATIO and ratio > best_ratio:
+                best_idx, best_ratio = i, ratio
+        return best_idx
 
     def remove_note(self, scope_id, user_id, index: int) -> tuple[bool, str]:
         member = self.get_member(scope_id, user_id)
@@ -655,6 +716,77 @@ class RelationsStore:
         if len(block) > max_chars:
             block = block[: max(0, max_chars - 1)].rstrip() + "…"
         return block
+
+    def search_memories(self, scope_id, query: str, *, limit: int = MAX_RECALL_RESULTS) -> list[dict]:
+        """按关键词/短语召回本会话内的长期印象（Mem0 search 的轻量本地版）。
+
+        只在当前 scope 内检：成员印象、外号、群备注；不跨群、不搜最近聊天记录原文。
+        打分 = 整串命中加分 + 检索词命中累计 + 相似度微调，同分按最近更新排。
+        """
+        sid = _s(scope_id)
+        q = _s(query).lower()
+        if not sid or not q:
+            return []
+        terms = _query_terms(q)
+        norm_q = _norm_for_merge(q)
+        hits: list[tuple[float, float, dict]] = []
+
+        def score_text(text: str, updated: float) -> float:
+            low = str(text or "").lower()
+            norm = _norm_for_merge(low)
+            sc = 0.0
+            if norm and norm_q and (norm_q in norm):
+                sc += 3.0
+            for t in terms:
+                if t in low or t in norm:
+                    sc += 0.6 + min(len(t), 4) * 0.35
+            if sc <= 0:
+                return 0.0
+            if norm and norm_q:
+                sc += difflib.SequenceMatcher(None, norm_q, norm).ratio() * 0.5
+            return sc
+
+        for m in self.members.values():
+            if str(m.get("scope_id")) != sid:
+                continue
+            uid = str(m.get("user_id") or "")
+            name = m.get("name") or f"群友{_tail(uid)}"
+            updated = float(m.get("updated") or 0)
+            for note in m.get("notes") or []:
+                sc = score_text(note, updated)
+                if sc > 0:
+                    hits.append((sc, updated, {"kind": "note", "user_id": uid, "name": name, "text": note, "score": round(sc, 2)}))
+            for alias in m.get("aliases") or []:
+                sc = score_text(alias, updated)
+                if sc > 0:
+                    hits.append((sc, updated, {"kind": "alias", "user_id": uid, "name": name, "text": alias, "score": round(sc, 2)}))
+        g = self.groups.get(sid)
+        if isinstance(g, dict):
+            gname = g.get("name") or sid
+            for note in g.get("notes") or []:
+                sc = score_text(note, 0)
+                if sc > 0:
+                    hits.append((sc, 0, {"kind": "group_note", "user_id": "", "name": gname, "text": note, "score": round(sc, 2)}))
+
+        hits.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        out = []
+        lim = max(1, min(int(limit or MAX_RECALL_RESULTS), MAX_RECALL_RESULTS * 2))
+        for _sc, _upd, item in hits[:lim]:
+            out.append(item)
+        if out:
+            self.stats["recalls"] = self.stats.get("recalls", 0) + 1
+        return out
+
+    @staticmethod
+    def format_recall(items: list[dict], query: str = "") -> str:
+        if not items:
+            return f"没找到和「{_s(query)}」相关的印象。" if _s(query) else "没找到相关印象。"
+        lines = [f"和「{_s(query)}」相关的印象（{len(items)} 条）："] if _s(query) else [f"相关印象（{len(items)} 条）："]
+        label = {"note": "印象", "alias": "外号", "group_note": "群备注"}
+        for it in items:
+            who = it.get("name") or "群友"
+            lines.append(f"· {who}：{it.get('text')}（{label.get(it.get('kind'), '印象')}）")
+        return "\n".join(lines)
 
     def status_line(self) -> str:
         return (f"群友印象：{len(self.members)} 张成员卡，{len(self.groups)} 个群，"

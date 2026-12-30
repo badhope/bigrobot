@@ -150,3 +150,31 @@ def test_recent_background_load_and_persist(plugin):
     _run(p2.load_state())
     assert p2.store.build_recent_block("100")
     assert "周末去爬山" in p2.store.build_recent_block("100")
+
+
+def test_recall_memory_tool_and_command(plugin):
+    _run(plugin.add_self_note("100", "2001", "喜欢喝美式"))
+    _run(plugin.add_self_note("100", "2002", "爱打篮球"))
+    out = json.loads(_run(plugin.recall_memories_tool("100", "美式")))
+    assert out["ok"] and out["count"] == 1 and out["items"][0]["text"] == "喜欢喝美式"
+    assert "喜欢喝美式" in out["text"]
+
+    from components.commands.impression import Impression
+
+    cmd = Impression()
+    cmd.plugin = plugin
+    ctx = SimpleNamespace(
+        privilege=0,
+        crt_params=["篮球"],
+        session=SimpleNamespace(launcher_type="group", launcher_id="100", sender_id="2001"),
+    )
+
+    async def collect():
+        return "".join([ret.text async for ret in cmd.registered_subcommands["搜"].subcommand(cmd, ctx)])
+
+    text = _run(collect())
+    assert "爱打篮球" in text and "和「篮球」相关的印象" in text
+
+    ctx.crt_params = []
+    empty = _run(collect())
+    assert "用法" in empty

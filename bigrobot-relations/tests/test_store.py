@@ -192,3 +192,47 @@ def test_member_timeline_tracks_seen(store):
     store2 = RelationsStore()
     store2.load_dict(data)
     assert store2.get_member("100", "2001")["msg_count"] == 2
+
+
+def test_near_duplicate_note_merges_instead_of_stacking(store):
+    assert store.add_note("100", "2001", "喜欢喝美式")[0]
+    ok, msg = store.add_note("100", "2001", "喜欢喝美式咖啡")
+    assert ok and "合并更新" in msg
+    assert store.get_member("100", "2001")["notes"] == ["喜欢喝美式咖啡"]
+    assert store.stats["notes_merged"] == 1 and store.stats["notes_added"] == 1
+    # 带空白/标点的同一句也算相近，不留重复
+    ok2, msg2 = store.add_note("100", "2001", "喜欢 喝 美式 咖啡")
+    assert ok2 and "合并更新" in msg2
+    assert store.get_member("100", "2001")["notes"] == ["喜欢 喝 美式 咖啡"]
+    # 意思不同的短句不会被吞掉
+    assert store.add_note("100", "2001", "在杭州读书")[0]
+    assert len(store.get_member("100", "2001")["notes"]) == 2
+
+
+def test_search_memories_scoped_scored_and_formatted(store):
+    store.add_note("100", "2001", "喜欢喝美式")
+    store.add_alias("100", "2001", "林哥")
+    store.add_note("100", "2002", "爱看 NBA 篮球")
+    store.add_group_note("100", "这个群爱聊数码")
+    store.add_note("200", "3001", "喜欢喝美式")   # 别的群，不能串
+
+    hits = store.search_memories("100", "美式")
+    assert [h["user_id"] for h in hits] == ["2001"] and hits[0]["kind"] == "note"
+    assert store.stats["recalls"] == 1
+
+    alias_hits = store.search_memories("100", "林哥")
+    assert alias_hits and alias_hits[0]["kind"] == "alias"
+
+    group_hits = store.search_memories("100", "数码")
+    assert group_hits and group_hits[0]["kind"] == "group_note"
+
+    # 中文二元组：搜「篮球」能命中，别的群的同句不出现
+    sport = store.search_memories("100", "篮球")
+    assert [h["name"] for h in sport] == ["群友2002"]
+    assert all(h["user_id"] != "3001" for h in store.search_memories("100", "美式"))
+    assert store.search_memories("100", "") == []
+    assert store.search_memories("100", "完全不存在的词xyz") == []
+
+    text = store.format_recall(hits, "美式")
+    assert "和「美式」相关的印象" in text and "喜欢喝美式" in text
+    assert "没找到" in store.format_recall([], "火星")
