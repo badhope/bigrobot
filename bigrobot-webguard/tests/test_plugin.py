@@ -49,6 +49,20 @@ def _cmd_run(cmd, name, args=None, privilege=2):
     return asyncio.run(collect())
 
 
+def test_markdown_output_config_switch(monkeypatch):
+    captured = {}
+
+    async def fake_safe_fetch(url, **kw):
+        captured.update(kw)
+        return {"ok": True, "url": url, "text": "x"}
+
+    monkeypatch.setattr(webguard_main, "safe_fetch", fake_safe_fetch)
+    plugin = _make({"markdown_output": False})
+    _tool(plugin, {"url": "https://example.com/a"})
+    assert captured["markdown"] is False
+    assert "Markdown 结构输出：关" in plugin.status_text()
+
+
 def test_sync_config_clamps_bad_values():
     plugin = _make({"max_chars": 999999, "max_bytes": 1, "max_redirects": 99, "timeout_s": "abc"})
     plugin.sync_config()
@@ -101,7 +115,7 @@ def test_tool_success_path_uses_plugin_limits(monkeypatch):
     assert r["ok"] is True and r["text"] == "正文"
     assert captured == {
         "url": "https://example.com/a", "max_chars": 1500, "max_bytes": 500000,
-        "max_redirects": 2, "timeout_s": 9.0,
+        "max_redirects": 2, "timeout_s": 9.0, "markdown": True,
     }
 
     # 工具自带 max_chars 不得超过插件配置上限

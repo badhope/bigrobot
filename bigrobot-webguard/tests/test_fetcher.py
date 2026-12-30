@@ -277,3 +277,124 @@ def test_fetch_pdf_detected_by_suffix_or_magic():
     # text file still works
     text, title = extract_document_text("第一行\n第二行".encode(), "text/plain", "https://x.test/a.txt")
     assert "第一行" in text and title == ""
+
+
+# ---------------- 第 7 站：DNS 固定连接（防 rebinding）/ Markdown 结构输出 ----------------
+
+def test_dns_pinning_connects_to_verified_ip_with_host_and_sni():
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, request.headers.get("host"), request.extensions.get("sni_hostname")))
+        return httpx.Response(200, text="<html><body><p>固定 IP 成功</p></body></html>",
+                              headers={"content-type": "text/html"})
+
+    resolve_calls = []
+
+    def resolver(host, port):
+        resolve_calls.append((host, port))
+        return ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]
+
+    r = asyncio.run(safe_fetch(
+        f"https://{PUBLIC_HOST}/a", url_checker=fake_checker,
+        transport=httpx.MockTransport(handler), resolver=resolver,
+    ))
+    assert r["ok"] is True and "固定 IP 成功" in r["text"]
+    assert r["final_url"] == f"https://{PUBLIC_HOST}/a"
+    assert resolve_calls == [(PUBLIC_HOST, 443)]
+    # HTTP 层连接的是公网 IP，Host 头与 TLS SNI 仍是原域名
+    assert seen[0][0] == "93.184.216.34"
+    assert seen[0][1] == PUBLIC_HOST
+    assert seen[0][2] == PUBLIC_HOST
+
+
+def test_dns_pinning_rejects_private_resolution_and_tries_next_ip_on_connect_error():
+    called = []
+
+    def handler(request):
+        called.append(request.url.host)
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectError("first ip down", request=request)
+        return httpx.Response(200, text="<p>第二个 IP 可用</p>", headers={"content-type": "text/html"})
+
+    r = asyncio.run(safe_fetch(
+        f"https://{PUBLIC_HOST}/a", url_checker=fake_checker,
+        transport=httpx.MockTransport(handler),
+        resolver=lambda host, port: ["93.184.216.34", "93.184.216.35"],
+    ))
+    assert r["ok"] is True and "第二个 IP" in r["text"]
+    assert called == ["93.184.216.34", "93.184.216.35"]
+
+    # 解析器返回内网地址时整体拒绝，不发出任何请求
+    r2 = asyncio.run(safe_fetch(
+        f"https://{PUBLIC_HOST}/a", url_checker=fake_checker,
+        transport=httpx.MockTransport(handler),
+        resolver=lambda host, port: ["10.0.0.5", "127.0.0.1"],
+    ))
+    assert r2["ok"] is False and "不能打开" in r2["error"]
+    assert called == ["93.184.216.34", "93.184.216.35"]
+
+
+def test_dns_pinning_re_resolves_each_redirect_hop():
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.host, request.url.path))
+        if request.url.path == "/a":
+            return httpx.Response(302, headers={"location": "/b"})
+        return httpx.Response(200, text="<p>跳转后仍固定</p>", headers={"content-type": "text/html"})
+
+    resolver_calls = []
+
+    def resolver(host, port):
+        resolver_calls.append(host)
+        return ["93.184.216.34"]
+
+    r = asyncio.run(safe_fetch(
+        f"https://{PUBLIC_HOST}/a", url_checker=fake_checker,
+        transport=httpx.MockTransport(handler), resolver=resolver,
+    ))
+    assert r["ok"] is True and r["redirects"] == 1 and r["final_url"] == f"https://{PUBLIC_HOST}/b"
+    assert resolver_calls == [PUBLIC_HOST, PUBLIC_HOST]
+    assert calls == [("93.184.216.34", "/a"), ("93.184.216.34", "/b")]
+
+
+def test_html_and_docx_markdown_structure_output():
+    html = (
+        "<html><head><title>结构</title></head><body><article><h1>总标题</h1>"
+        "<p>正文含<strong>重点</strong>。</p><ul><li>第一条</li><li>第二条</li></ul>"
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"
+        "</article></body></html>"
+    )
+
+    def handler(request):
+        return httpx.Response(200, text=html, headers={"content-type": "text/html; charset=utf-8"})
+
+    md = run(f"https://{PUBLIC_HOST}/md", handler, markdown=True)
+    assert md["ok"] is True
+    assert "# 总标题" in md["text"] and "**重点**" in md["text"]
+    assert "- 第一条" in md["text"] and "| A | B |" in md["text"]
+    plain = run(f"https://{PUBLIC_HOST}/plain", handler, markdown=False)
+    assert "# 总标题" not in plain["text"] and "总标题" in plain["text"]
+
+    import io
+    from docx import Document
+    doc = Document()
+    doc.add_heading("一级标题", level=1)
+    doc.add_paragraph("普通段落")
+    doc.add_paragraph("列表项", style="List Bullet")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "项目"; table.cell(0, 1).text = "内容"
+    table.cell(1, 0).text = "a"; table.cell(1, 1).text = "b|b"
+    buf = io.BytesIO(); doc.save(buf); raw = buf.getvalue()
+
+    def docx_handler(request):
+        return httpx.Response(200, content=raw, headers={
+            "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        })
+
+    r = run(f"https://{PUBLIC_HOST}/report.docx", docx_handler)
+    assert r["ok"] is True
+    assert "# 一级标题" in r["text"] and "- 列表项" in r["text"]
+    assert "| 项目 | 内容 |" in r["text"] and "| --- | --- |" in r["text"]
+    assert "b\\|b" in r["text"]

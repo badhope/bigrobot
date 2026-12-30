@@ -1,7 +1,7 @@
 """BigRobot WebGuard —— 从 BigRobot（badhope/bigrobot）移植的 SSRF 安全网页抓取插件。
 
 提供 `safe_fetch_url` 工具（LLM 可调）与 `/webguard` 管理命令：
-- 只允许 http/https 公网地址，解析出的每个 IP 都必须是公网地址；
+- 只允许 http/https 公网地址，解析出的每个 IP 都必须是公网地址；连接固定使用校验过的公网 IP（防 DNS rebinding）；
 - 云元数据地址（169.254.169.254 / 100.100.100.200 / fd00:ec2::254…）单独拉黑；
 - 重定向逐跳复查（最多 N 跳），跳到内网/元数据地址立即中止；
 - 流式读取、响应体硬上限、只抓文本类内容、超时兜底。
@@ -68,6 +68,7 @@ class BigRobotWebguardPlugin(BasePlugin):
         self.max_bytes = MAX_BYTES
         self.max_redirects = MAX_REDIRECTS
         self.timeout_s = 15.0
+        self.markdown_output = True
 
     async def initialize(self) -> None:
         self.sync_config()
@@ -81,6 +82,7 @@ class BigRobotWebguardPlugin(BasePlugin):
         self.max_bytes = _as_int(cfg.get("max_bytes"), MAX_BYTES, 10_000, 5_000_000)
         self.max_redirects = _as_int(cfg.get("max_redirects"), MAX_REDIRECTS, 0, 5)
         self.timeout_s = _as_float(cfg.get("timeout_s"), 15.0, 3.0, 30.0)
+        self.markdown_output = _as_bool(cfg.get("markdown_output"), True)
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -99,6 +101,7 @@ class BigRobotWebguardPlugin(BasePlugin):
             max_bytes=self.max_bytes,
             max_redirects=self.max_redirects,
             timeout_s=self.timeout_s,
+            markdown=self.markdown_output,
         )
         return json.dumps(result, ensure_ascii=False, default=str)
 
@@ -117,6 +120,6 @@ class BigRobotWebguardPlugin(BasePlugin):
             f"· 抓取工具：{'开' if self.tool_enabled else '关'}；联网搜索：{'开' if self.search_enabled else '关'}"
             f"（每次 {self.search_results} 条）",
             f"· 单次最多返回 {self.max_chars} 字；响应体上限 {self.max_bytes / 1_000_000:.1f} MB；"
-            f"最多 {self.max_redirects} 跳重定向；超时 {self.timeout_s:g}s",
+            f"最多 {self.max_redirects} 跳重定向；超时 {self.timeout_s:g}s；Markdown 结构输出：{'开' if self.markdown_output else '关'}",
             "· 防护：仅 http/https 公网地址（逐个 IP 校验）、云元数据地址拉黑、重定向逐跳复查、支持网页/PDF/Word/纯文本",
         ])

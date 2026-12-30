@@ -108,3 +108,13 @@ def test_metadata_hostname_short_circuits_before_dns(monkeypatch):
     with pytest.raises(UnsafeUrl) as exc:
         check_url("http://169.254.169.254/latest/meta-data/")
     assert "元数据" in str(exc.value)
+
+def test_alternate_numeric_ip_literals_and_ipv6_mapped_are_blocked():
+    import pytest as _pytest
+    for url in [
+        "http://0x7f000001/", "http://2130706433/", "http://0177.0.0.1/",
+        "http://127.1/", "http://[::1]/", "http://[::ffff:127.0.0.1]/",
+        "http://localhost./", "http://[fd00:ec2::254]/",
+    ]:
+        with _pytest.raises(UnsafeUrl):
+            check_url(url)

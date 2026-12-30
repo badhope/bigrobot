@@ -4,10 +4,10 @@ metadata:
   author: badhope
   name: bigrobot-webguard
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.5
+  version: 0.0.6
   description:
     en_US: 'SSRF-hardened web tools: safe_fetch_url reads public pages, PDF, Word (DOCX), and text documents; web_search queries Bing RSS for fresh results.'
-    zh_Hans: '安全联网工具：safe_fetch_url 抓公网网页正文，也支持 PDF、Word（DOCX）和纯文本；web_search 用必应 RSS 搜最新信息；保留 SSRF 护栏、逐跳校验、响应体限长。'
+    zh_Hans: '安全联网工具：safe_fetch_url 抓公网网页正文，也支持 PDF、Word（DOCX）和纯文本；web_search 用必应 RSS 搜最新信息；保留 SSRF 护栏、逐跳校验、校验 IP 固定连接（防 DNS rebinding）、响应体限长与 Markdown 结构输出。'
     zh_Hant: '從 BigRobot 移植的聯網工具：safe_fetch_url 安全抓取公網網頁正文，web_search 用必應 RSS 搜最新資訊；保留 SSRF 護欄、逐跳校驗、響應體限長。'
   label:
     en_US: BigRobot WebGuard
@@ -91,6 +91,16 @@ spec:
         en_US: 'Timeout for connecting and reading (3-30 seconds).'
         zh_Hans: '连接与读取的超时时间（3-30 秒）。'
       default: 15
+      required: false
+    - name: markdown_output
+      type: boolean
+      label:
+        en_US: Markdown structure output
+        zh_Hans: Markdown 结构输出
+      description:
+        en_US: 'Keep headings, lists, bold and tables as Markdown when extracting web pages or DOCX (default on). Turn off for plain text.'
+        zh_Hans: '抽取网页或 DOCX 正文时保留标题、列表、加粗与表格的 Markdown 结构（默认开）；关闭则输出纯文本。'
+      default: true
       required: false
   components:
     Tool:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html as _html
 import io
+import ipaddress
 import os
 import re
 from dataclasses import asdict, dataclass
@@ -34,6 +35,8 @@ _REDIRECT_CODES = {301, 302, 303, 307, 308}
 _TEXTUAL_TYPES = ("text/", "application/xhtml", "application/xml", "application/json")
 
 UrlChecker = Callable[[str], str]
+IpResolver = Callable[[str, int], list[str]]
+_MAX_PINNED_IPS = 3
 
 
 @dataclass
@@ -146,12 +149,7 @@ def extract_document_text(raw: bytes, content_type: str = "", url: str = "") -> 
             doc = Document(io.BytesIO(raw))
         except Exception as exc:
             raise ValueError(f"Word 文档打不开（{type(exc).__name__}）") from exc
-        parts = [p.text.strip() for p in doc.paragraphs if p.text and p.text.strip()]
-        for table in doc.tables:
-            for row in table.rows:
-                cells = [(c.text or "").strip() for c in row.cells]
-                if any(cells):
-                    parts.append(" | ".join(cells))
+        parts = _docx_to_markdown(doc)
         title = ""
         try:
             title = str(doc.core_properties.title or "")[:200]
@@ -164,12 +162,16 @@ def extract_document_text(raw: bytes, content_type: str = "", url: str = "") -> 
         raise ValueError("旧版 .doc 暂不支持，请另存为 docx 或 pdf")
     decoded = _decode(raw, content_type)
     if "html" in (content_type or "").lower() or "<html" in decoded[:3000].lower() or "<title" in decoded[:3000].lower():
-        return extract_main_text(decoded), extract_title(decoded)
+        return extract_main_text(decoded, markdown=True), extract_title(decoded)
     return decoded.strip(), ""
 
 
-def extract_main_text(raw: str) -> str:
-    """HTML → 正文。优先 trafilatura（生态正文抽取器），失败时退回 lxml 文本清洗。"""
+def extract_main_text(raw: str, *, markdown: bool = False) -> str:
+    """HTML → 正文。优先 trafilatura（生态正文抽取器），失败时退回 lxml 文本清洗。
+
+    markdown=True 时保留标题/列表/表格等结构（MarkItDown 式 Markdown 输出思路，
+    直接复用 trafilatura 的 markdown 输出，不引入额外重依赖）。
+    """
     if not raw:
         return ""
     if "<" in raw:  # 纯 JSON / 纯文本不必过正文抽取
@@ -180,7 +182,9 @@ def extract_main_text(raw: str) -> str:
                 raw,
                 include_comments=False,
                 include_tables=True,
-                include_links=False,
+                include_links=markdown,
+                include_formatting=markdown,
+                output_format="markdown" if markdown else "txt",
                 favor_precision=True,
                 deduplicate=True,
             )
@@ -189,6 +193,49 @@ def extract_main_text(raw: str) -> str:
         except Exception:  # 解析失败不能阻断读取（HTML 畸形很常见）
             pass
     return _html_to_text(raw)
+
+
+def _md_cell(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).replace("|", "\\|").strip()
+
+
+def _docx_to_markdown(doc) -> list[str]:
+    """Word → Markdown：保留标题层级、列表与表格（表格输出 Markdown 管道表）。"""
+    parts: list[str] = []
+    for para in doc.paragraphs:
+        text = (para.text or "").strip()
+        if not text:
+            continue
+        style = ""
+        try:
+            style = str(para.style.name or "") if para.style is not None else ""
+        except Exception:
+            style = ""
+        low = style.lower()
+        if low.startswith("heading"):
+            m = re.search(r"(\d+)", style)
+            level = max(1, min(6, int(m.group(1)) if m else 1))
+            parts.append("#" * level + " " + text)
+        elif "list bullet" in low:
+            parts.append("- " + text)
+        elif "list number" in low:
+            parts.append("1. " + text)
+        else:
+            parts.append(text)
+    for table in doc.tables:
+        rows: list[list[str]] = []
+        for row in table.rows:
+            cells = [_md_cell(c.text) for c in row.cells]
+            if any(cells):
+                rows.append(cells)
+        if not rows:
+            continue
+        width = max(len(r) for r in rows)
+        rows = [r + [""] * (width - len(r)) for r in rows]
+        lines = ["| " + " | ".join(rows[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
+        lines.extend("| " + " | ".join(r) + " |" for r in rows[1:])
+        parts.append("\n".join(lines))
+    return parts
 
 def extract_title(raw: str) -> str:
     if not raw:
@@ -232,6 +279,51 @@ def _decode(raw: bytes, content_type: str) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def _order_ips(ips: list[str]) -> list[str]:
+    """IPv4/IPv6 交替排列，最多试前 3 个（避免单一地址族不可达时整站失败）。"""
+    if not ips:
+        return []
+    first_is_v6 = ":" in ips[0]
+    preferred = [ip for ip in ips if (":" in ip) == first_is_v6]
+    other = [ip for ip in ips if (":" in ip) != first_is_v6]
+    ordered: list[str] = []
+    for i in range(max(len(preferred), len(other))):
+        if i < len(preferred):
+            ordered.append(preferred[i])
+        if i < len(other):
+            ordered.append(other[i])
+    return ordered[:_MAX_PINNED_IPS]
+
+
+def _pin_targets(url_str: str, resolver: IpResolver) -> tuple[httpx.URL, list[str]]:
+    """把已经校验过的 URL 解析成待连接的 IP 列表（之后连接只连 IP，不再二次 DNS）。"""
+    u = httpx.URL(url_str)
+    host = u.host
+    if not host:
+        raise UnsafeUrl("URL 缺少主机名")
+    if url_guard.is_metadata_host(host):
+        raise UnsafeUrl("拒绝访问云元数据地址")
+    port = u.port or (443 if u.scheme == "https" else 80)
+    try:
+        raw_ips = resolver(host, port)
+    except UnsafeUrl:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise UnsafeUrl(f"域名解析失败：{host}") from exc
+    good: list[str] = []
+    for raw in raw_ips or []:
+        text = str(raw).split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            continue
+        if url_guard.is_public_ip(ip) and text not in good:
+            good.append(text)
+    if not good:
+        raise UnsafeUrl(f"域名没有可用公网地址：{host}")
+    return u, _order_ips(good)
+
+
 async def safe_fetch(
     url: str,
     *,
@@ -241,9 +333,19 @@ async def safe_fetch(
     timeout_s: float = 15.0,
     url_checker: Optional[UrlChecker] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
+    markdown: bool = True,
+    resolver: Optional[IpResolver] = None,
 ) -> dict:
-    """抓取公网网页并返回纯文本。任何失败都返回 ok=False 的 dict，不抛网络异常。"""
+    """抓取公网网页并返回正文。任何失败都返回 ok=False 的 dict，不抛网络异常。
+
+    防 DNS rebinding：使用默认校验器（或显式传 resolver）时，每一跳校验完立即把
+    主机名解析成公网 IP，之后请求连接的就是这个 IP（Host 头与 TLS SNI 仍用原主机名），
+    不会让 httpx 在连接时再解析一次域名而被短 TTL DNS 换成内网地址。
+    """
     checker: UrlChecker = url_checker or url_guard.check_url
+    pin_resolver: Optional[IpResolver] = resolver
+    if pin_resolver is None and url_checker is None:
+        pin_resolver = url_guard.resolve_public
     try:
         current = checker(url)
     except UnsafeUrl as exc:
@@ -264,7 +366,39 @@ async def safe_fetch(
             transport=transport,
         ) as client:
             while True:
-                async with client.stream("GET", current) as resp:
+                targets: list[Optional[str]] = [None]
+                url_obj: Optional[httpx.URL] = None
+                if pin_resolver is not None:
+                    try:
+                        url_obj, ips = _pin_targets(current, pin_resolver)
+                    except UnsafeUrl as exc:
+                        return _fail(url, f"这个链接不能打开：{exc}", redirects=redirects)
+                    targets = list(ips)
+
+                # 依次尝试校验过的公网 IP（只有连接建立前失败才换下一个 IP）
+                resp = None
+                last_connect_exc: Optional[Exception] = None
+                for ip in targets:
+                    req_headers = None
+                    req_extensions = None
+                    req_url = current
+                    if ip is not None and url_obj is not None:
+                        req_url = str(url_obj.copy_with(host=ip))
+                        req_headers = {"Host": url_obj.netloc.decode("ascii")}
+                        req_extensions = {"sni_hostname": url_obj.host}
+                    try:
+                        req = client.build_request("GET", req_url, headers=req_headers, extensions=req_extensions)
+                        resp = await client.send(req, stream=True)
+                        break
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                        last_connect_exc = exc
+                        resp = None
+                        continue
+                if resp is None:
+                    if last_connect_exc is not None:
+                        raise last_connect_exc
+                    raise httpx.ConnectError("connect failed", request=req)
+                try:
                     status = resp.status_code
                     if status in _REDIRECT_CODES:
                         location = resp.headers.get("location") or resp.headers.get("Location") or ""
@@ -273,7 +407,7 @@ async def safe_fetch(
                         redirects += 1
                         if redirects > hops_allowed:
                             return _fail(url, f"重定向次数超过上限（{hops_allowed} 跳），已停止", status=status, redirects=redirects)
-                        nxt = urljoin(str(resp.url), location.strip())
+                        nxt = urljoin(current, location.strip())
                         try:
                             current = checker(nxt)
                         except UnsafeUrl as exc:
@@ -304,8 +438,10 @@ async def safe_fetch(
                         chunks.append(chunk)
                         total += len(chunk)
                     raw = b"".join(chunks)
-                    final_url = str(resp.url)
-                    break
+                    final_url = current
+                finally:
+                    await resp.aclose()
+                break
     except httpx.TimeoutException:
         return _fail(url, "抓取超时", redirects=redirects)
     except httpx.HTTPError as exc:
@@ -327,7 +463,7 @@ async def safe_fetch(
     else:
         decoded = _decode(raw, content_type)
         if "html" in ctype_l or "<html" in decoded[:3000].lower() or "<title" in decoded[:3000].lower():
-            text = extract_main_text(decoded)
+            text = extract_main_text(decoded, markdown=markdown)
             title = extract_title(decoded[:200_000])
         else:
             text = decoded.strip()
