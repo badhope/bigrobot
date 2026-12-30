@@ -65,6 +65,16 @@ function configFile() {
   return path.join(app.getPath('userData'), 'config.json');
 }
 
+/** 把「开机自动启动」同步到系统登录项（仅 Windows/macOS 支持，Linux 忽略）。 */
+function applyLoginItem(cfg) {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(cfg && cfg.launchAtLogin) });
+  } catch {
+    // 便携版/受限环境可能不支持登录项，不影响主流程
+  }
+}
+
 function stateFile() {
   return path.join(app.getPath('userData'), 'window-state.json');
 }
@@ -231,6 +241,16 @@ function updateTray() {
       checked: cfg.startMinimized,
       click: (item) => {
         saveConfig(configFile(), { startMinimized: item.checked });
+        setTimeout(updateTray, 30);
+      },
+    },
+    {
+      label: '开机自动启动',
+      type: 'checkbox',
+      checked: cfg.launchAtLogin,
+      click: (item) => {
+        const next = saveConfig(configFile(), { launchAtLogin: item.checked });
+        applyLoginItem(next);
         setTimeout(updateTray, 30);
       },
     },
@@ -512,6 +532,10 @@ function createWindow() {
       event.preventDefault();
       if (input.shift) win.webContents.reloadIgnoringCache();
       else win.webContents.reload();
+    } else if (ctrl && key === 'w') {
+      event.preventDefault();
+      if (loadConfig(configFile()).closeToTray) win.hide();
+      else win.close();
     } else if (ctrl && key === ',') {
       event.preventDefault();
       showSetup();
@@ -801,6 +825,7 @@ if (!gotLock) {
     app.setAppUserModelId(APP_ID);
     process.env.BIGROBOT_APP_VERSION = APP_VERSION;
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    applyLoginItem(loadConfig(configFile()));
     registerIpc();
     buildMenu();
     createTray();

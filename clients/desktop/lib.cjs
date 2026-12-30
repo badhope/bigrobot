@@ -92,6 +92,7 @@ function loadConfig(file) {
     closeToTray: Boolean(raw && raw.closeToTray),
     healthMonitor: !raw || raw.healthMonitor !== false,
     startMinimized: Boolean(raw && raw.startMinimized),
+    launchAtLogin: raw ? raw.launchAtLogin === true : false,
     updatedAt: raw && typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
 }
@@ -104,6 +105,7 @@ function saveConfig(file, patch) {
   next.closeToTray = Boolean(next.closeToTray);
   next.healthMonitor = next.healthMonitor !== false;
   next.startMinimized = Boolean(next.startMinimized);
+  next.launchAtLogin = next.launchAtLogin === true;
   next.updatedAt = new Date().toISOString();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
@@ -137,6 +139,7 @@ function portableConfig(config) {
     closeToTray: Boolean(cfg.closeToTray),
     healthMonitor: cfg.healthMonitor !== false,
     startMinimized: Boolean(cfg.startMinimized),
+    launchAtLogin: cfg.launchAtLogin === true,
   };
 }
 

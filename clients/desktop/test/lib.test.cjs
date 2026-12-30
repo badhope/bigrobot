@@ -61,6 +61,7 @@ test('loadConfig returns safe defaults and saveConfig keeps profiles normalized'
     closeToTray: false,
     healthMonitor: true,
     startMinimized: false,
+    launchAtLogin: false,
     updatedAt: '',
   });
 
@@ -94,10 +95,12 @@ test('loadConfig returns safe defaults and saveConfig keeps profiles normalized'
   assert.equal(saved.profiles[0].url, 'http://10.0.0.11:5300');
   assert.equal(new Set(saved.profiles.map((p) => p.url)).size, MAX_PROFILES);
 
-  saved = saveConfig(file, { closeToTray: true, healthMonitor: false, startMinimized: true });
+  saved = saveConfig(file, { closeToTray: true, healthMonitor: false, startMinimized: true, launchAtLogin: true });
   assert.equal(saved.closeToTray, true);
   assert.equal(saved.healthMonitor, false);
   assert.equal(saved.startMinimized, true);
+  assert.equal(saved.launchAtLogin, true);
+  assert.equal(loadConfig(file).launchAtLogin, true);
 
   fs.writeFileSync(file, '{bad json', 'utf8');
   assert.deepEqual(loadConfig(file).profiles, []);
@@ -113,11 +116,12 @@ test('portableConfig/parseImportedConfig export safe config and reject empty fil
     closeToTray: 1,
     healthMonitor: false,
     startMinimized: 1,
+    launchAtLogin: true,
     cookies: 'secret',
     token: 'should-not-export',
   };
   const exported = portableConfig(raw);
-  assert.deepEqual(Object.keys(exported).sort(), ['closeToTray', 'healthMonitor', 'profiles', 'serverUrl', 'startMinimized']);
+  assert.deepEqual(Object.keys(exported).sort(), ['closeToTray', 'healthMonitor', 'launchAtLogin', 'profiles', 'serverUrl', 'startMinimized']);
   assert.equal(exported.serverUrl, 'https://robot.example.com');
   assert.equal(exported.profiles.length, 2);
   assert.equal(exported.profiles[0].name, '线上');
@@ -125,8 +129,10 @@ test('portableConfig/parseImportedConfig export safe config and reject empty fil
   assert.equal(exported.closeToTray, true);
   assert.equal(exported.healthMonitor, false);
   assert.equal(exported.startMinimized, true);
+  assert.equal(exported.launchAtLogin, true);
   const imported = parseImportedConfig(exported);
   assert.equal(imported.serverUrl, 'https://robot.example.com');
+  assert.equal(imported.launchAtLogin, true);
   assert.equal(parseImportedConfig({}), null);
   assert.equal(parseImportedConfig({ serverUrl: 'ftp://bad' }), null);
   assert.equal(parseImportedConfig({ profiles: [{ name: 'x', url: '127.0.0.1:5300' }] }).serverUrl, 'http://127.0.0.1:5300');
@@ -200,4 +206,21 @@ test('probeServer handles invalid address and refused connection without throwin
   const refused = await probeServer('http://127.0.0.1:1', 1500);
   assert.equal(refused.ok, false);
   assert.match(refused.message, /连接/);
+});
+
+test('launchAtLogin persists across profile saves and is stripped from secrets', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brlogin-'));
+  const file = path.join(dir, 'config.json');
+  saveConfig(file, { launchAtLogin: true });
+  const saved = saveServerProfile(file, 'https://robot.example.com', '线上');
+  assert.equal(saved.launchAtLogin, true);
+  const loaded = loadConfig(file);
+  assert.equal(loaded.launchAtLogin, true);
+  const exported = portableConfig({ ...loaded, token: 'no', cookie: 'no' });
+  assert.equal('token' in exported, false);
+  assert.equal('cookie' in exported, false);
+  // 非法/缺失值回落 false，而不是保留脏数据
+  fs.writeFileSync(file, JSON.stringify({ launchAtLogin: 'yes', serverUrl: 'https://robot.example.com' }), 'utf8');
+  assert.equal(loadConfig(file).launchAtLogin, false);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
