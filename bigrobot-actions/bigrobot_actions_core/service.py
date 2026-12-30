@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 from .audit import AuditChain, canonical_payload
 from .authz import Policy, Principal, decide, is_approver_principal
-from .redact import mask_value, summarize_for_approval, to_jsonable
+from .redact import mask_text, mask_value, summarize_for_approval, to_jsonable
 from .registry import (
     REGISTRY,
     RISK_LABEL,
@@ -261,6 +262,61 @@ class ActionService:
             await self._persist()
         out.sort(key=lambda x: x["created_at"])
         return out
+
+    async def approval_detail(self, approval_id: str) -> Optional[dict]:
+        """按审批 ID 查详情：刷新过期状态、脱敏参数、附带该审批单的审计事件。"""
+        ap_id = str(approval_id or "").strip()
+        ap = self.approvals.get(ap_id)
+        if ap is None:
+            return None
+        if ap.get("status") == "pending" and self._now() > float(ap.get("expires_at") or 0):
+            now = self._now()
+            ap["status"] = "expired"
+            ap["decided_at"] = self._iso(now)
+            self.audit.append(self._iso(now), "system", "approval.expired", {
+                "approval_id": ap["id"], "action": ap["action"],
+            })
+            await self._persist()
+        events = []
+        for entry in self.audit.entries:
+            try:
+                payload = json.loads(entry.get("payload") or "{}")
+            except Exception:
+                payload = {}
+            if payload.get("approval_id") == ap["id"]:
+                events.append({
+                    "id": entry["id"],
+                    "ts": entry["ts"],
+                    "kind": entry["kind"],
+                    "actor": entry["actor"],
+                })
+        remaining = 0
+        if ap.get("status") == "pending":
+            remaining = max(0, int(float(ap.get("expires_at") or 0) - self._now()))
+        params = mask_value(ap.get("params") or {})
+        return {
+            "id": ap["id"],
+            "action": ap.get("action", ""),
+            "risk": ap.get("risk", 2),
+            "risk_label": RISK_LABEL.get(ap.get("risk"), "?"),
+            "status": ap.get("status", ""),
+            "summary": mask_text(str(ap.get("summary") or "")),
+            "params": params,
+            "params_digest": ap.get("params_digest", ""),
+            "dropped": list(ap.get("dropped") or []),
+            "principal": ap.get("principal", ""),
+            "bot_uuid": ap.get("bot_uuid", ""),
+            "created_at": ap.get("created_at", ""),
+            "expires_at": self._iso(float(ap.get("expires_at") or 0)),
+            "expires_in_s": remaining,
+            "decided_by": ap.get("decided_by", ""),
+            "decided_at": ap.get("decided_at", ""),
+            "decision_reason": mask_text(str(ap.get("decision_reason") or "")),
+            "reason": mask_text(str(ap.get("reason") or "")),
+            "error": mask_text(str(ap.get("error") or "")),
+            "result": mask_value(ap.get("result")),
+            "audit_events": events,
+        }
 
     async def verify_audit(self) -> dict:
         return self.audit.verify()

@@ -382,3 +382,37 @@ def test_audit_export_document_offline_verify_and_fingerprint():
     assert verify_export_document({**doc, "merkle_root": "0" * 64})["ok"] is False
     assert verify_export_document({**doc, "count": 99})["ok"] is False
     assert verify_export_document("not-a-doc")["ok"] is False
+
+
+def test_offline_verify_export_cli_valid_tampered_and_bad_input(tmp_path, capsys):
+    import importlib.util
+    import json
+    import pathlib
+
+    script = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "verify_audit_export.py"
+    spec = importlib.util.spec_from_file_location("verify_audit_export", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    chain = AuditChain()
+    chain.append("2026-01-01T00:00:00Z", "admin", "action.executed", {"action": "now"})
+    doc = chain.export_document()
+    good = tmp_path / "export.json"
+    good.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    assert mod.main([str(good)]) == 0
+    out = capsys.readouterr().out
+    assert "校验通过" in out and doc["merkle_root"] in out
+
+    bad = tmp_path / "tampered.json"
+    bad_doc = dict(doc)
+    bad_doc["entries"] = [dict(doc["entries"][0], payload='{"action":"evil"}')]
+    bad.write_text(json.dumps(bad_doc, ensure_ascii=False), encoding="utf-8")
+    assert mod.main([str(bad)]) == 1
+    assert "校验失败" in capsys.readouterr().out
+
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not-json", encoding="utf-8")
+    assert mod.main([str(broken)]) == 1
+    assert "不是合法 JSON" in capsys.readouterr().out
+    assert mod.main([]) == 2
+    assert mod.main([str(tmp_path / "missing.json")]) == 1

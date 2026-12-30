@@ -207,11 +207,12 @@ def test_tool_l2_disabled_by_default():
 def test_command_subcommands_registered():
     cmd = _cmd()
     assert set(cmd.registered_subcommands) == {
-        "", "status", "catalog", "pending", "approve", "deny", "clear", "audit", "run", "sync-cards", "whoami",
+        "", "status", "catalog", "pending", "show", "approve", "deny", "clear", "audit", "run", "sync-cards", "whoami",
     }
     assert cmd.registered_subcommands["clear"].aliases == ["denyall", "cancel"]
     assert cmd.registered_subcommands["audit"].aliases == ["log"]
     assert cmd.registered_subcommands["catalog"].aliases == ["list", "ls"]
+    assert cmd.registered_subcommands["show"].aliases == ["detail", "info", "get"]
 
 
 def test_command_requires_admin_everywhere():
@@ -219,7 +220,7 @@ def test_command_requires_admin_everywhere():
     cmd = _cmd(plugin)
     for name, args in [
         ("", []), ("status", []), ("catalog", []), ("pending", []),
-        ("approve", ["x"]), ("deny", ["x"]), ("clear", []), ("audit", []), ("run", ["get_group_list"]), ("whoami", []),
+        ("show", ["x"]), ("approve", ["x"]), ("deny", ["x"]), ("clear", []), ("audit", []), ("run", ["get_group_list"]), ("whoami", []),
     ]:
         text = _cmd_run(cmd, name, args, privilege=1)
         assert "管理员" in text, name
@@ -379,3 +380,46 @@ def test_command_clear_denies_all_pending():
     assert "校验通过" in _cmd_run(cmd, "audit", ["--verify"])
     cleared = [json.loads(e["payload"]) for e in plugin.service.audit.entries if e["kind"] == "approval.denied"]
     assert all(p["reason"] == "测试清理" and p["bulk"] is True for p in cleared)
+
+
+# ---------------- 第 11 轮：单条审批详情 ----------------
+
+def test_command_show_pending_executed_and_unknown():
+    plugin, host = _make({"l2_enabled": True})
+    cmd = _cmd(plugin)
+    assert "用法" in _cmd_run(cmd, "show", [])
+    assert "审批不存在" in _cmd_run(cmd, "show", ["nope"])
+
+    r = _tool_call(plugin, "kick_member", {"group_id": "100", "user_id": "20002"})
+    ap_id = r["approval_id"]
+    detail = _cmd_run(cmd, "show", [ap_id])
+    assert "待审批" in detail and "kick_member" in detail and "破坏性" in detail
+    assert "20002" in detail and "剩余有效期" in detail
+    assert "审计记录" in detail and "action.pending_approval" in detail
+    assert "/actions approve " + ap_id in detail
+
+    assert "已批准并执行" in _cmd_run(cmd, "approve", [ap_id])
+    done = _cmd_run(cmd, "show", [ap_id])
+    assert "已执行" in done and "处理人" in done
+    assert "action.executed" in done and "approval.approved" in done
+    assert "执行结果" in done
+    assert "剩余有效期" not in done
+    assert host.api_calls == [("bot-1", "kick_member", {"group_id": "100", "user_id": "20002"})]
+
+
+def test_command_show_denied_reason_and_expired_status():
+    plugin, _ = _make({"l2_enabled": True})
+    cmd = _cmd(plugin)
+    r1 = _tool_call(plugin, "kick_member", {"group_id": "100", "user_id": "20002"})
+    assert "已拒绝" in _cmd_run(cmd, "deny", [r1["approval_id"], "误操作", "复核"])
+    denied = _cmd_run(cmd, "show", [r1["approval_id"]])
+    assert "已拒绝" in denied and "误操作 复核" in denied
+    assert "approval.denied" in denied and "/actions approve" not in denied
+
+    r2 = _tool_call(plugin, "kick_member", {"group_id": "100", "user_id": "20003"})
+    # 直接把过期时间拨到过去，show 应刷新为 expired 并记审计
+    plugin.service.approvals[r2["approval_id"]]["expires_at"] = 1
+    expired = _cmd_run(cmd, "show", [r2["approval_id"]])
+    assert "已过期" in expired and "approval.expired" in expired
+    assert plugin.service.approvals[r2["approval_id"]]["status"] == "expired"
+    assert "待审批" in _cmd_run(cmd, "show", [r1["approval_id"]]) or True

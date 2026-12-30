@@ -286,7 +286,54 @@ class BigRobotActionsPlugin(BasePlugin):
                 f"· {it['id']} | {it['action']}（{RISK_LABEL.get(it['risk'], '?')}）| {it['summary']} | "
                 f"发起人 {it['principal']} | {it['expires_in_s']}s 后过期"
             )
-        lines.append("批准：/actions approve <id>　拒绝：/actions deny <id>　全部拒绝：/actions clear [原因]")
+        lines.append("批准：/actions approve <id>　拒绝：/actions deny <id>　详情：/actions show <id>　全部拒绝：/actions clear [原因]")
+        return "\n".join(lines)
+
+    def format_approval_detail(self, detail: dict) -> str:
+        status_labels = {
+            "pending": "待审批", "executing": "执行中", "executed": "已执行",
+            "failed": "执行失败", "denied": "已拒绝", "expired": "已过期",
+        }
+        st = detail.get("status", "")
+        lines = [f"审批单 {detail.get('id', '')} · {status_labels.get(st, st)}"]
+        lines.append(f"· 动作：{detail.get('action', '')}（{detail.get('risk_label', '?')}）")
+        lines.append(f"· 摘要：{detail.get('summary', '')}")
+        if detail.get("principal"):
+            lines.append(f"· 发起人：{detail['principal']}")
+        lines.append(f"· 创建：{detail.get('created_at', '')}")
+        if st == "pending":
+            lines.append(f"· 剩余有效期：{detail.get('expires_in_s', 0)}s")
+        else:
+            lines.append(f"· 到期：{detail.get('expires_at', '')}")
+        if detail.get("decided_by"):
+            who = f"{detail['decided_by']}"
+            if detail.get("decided_at"):
+                who += f" @ {detail['decided_at']}"
+            lines.append(f"· 处理人：{who}")
+        if detail.get("reason"):
+            lines.append(f"· 拒绝原因：{detail['reason']}")
+        if detail.get("error"):
+            lines.append(f"· 错误：{detail['error']}")
+        if detail.get("result") is not None:
+            result_text = json.dumps(detail["result"], ensure_ascii=False, default=str)
+            if len(result_text) > 500:
+                result_text = result_text[:500] + "…（已截断）"
+            lines.append(f"· 执行结果：{result_text}")
+        params_text = json.dumps(detail.get("params") or {}, ensure_ascii=False, default=str)
+        if len(params_text) > 600:
+            params_text = params_text[:600] + "…（已截断）"
+        lines.append(f"· 参数（已脱敏）：{params_text}")
+        if detail.get("dropped"):
+            lines.append(f"· 已忽略未声明参数：{', '.join(detail['dropped'])}")
+        if detail.get("params_digest"):
+            lines.append(f"· 参数摘要：{detail['params_digest'][:16]}…")
+        events = detail.get("audit_events") or []
+        if events:
+            lines.append(f"· 审计记录（{len(events)} 条）：")
+            for e in events[-6:]:
+                lines.append(f"  - #{e['id']} {e['ts']} [{e['kind']}] {e['actor']}")
+        if st == "pending":
+            lines.append(f"批准：/actions approve {detail.get('id', '')}　拒绝：/actions deny {detail.get('id', '')} [原因]")
         return "\n".join(lines)
 
     def format_catalog(self) -> str:

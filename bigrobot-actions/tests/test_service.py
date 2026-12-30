@@ -5,6 +5,7 @@ import asyncio
 import json
 
 from bigrobot_actions_core.authz import Policy, Principal
+from bigrobot_actions_core.registry import get_spec
 from bigrobot_actions_core.service import ActionService, params_digest
 
 
@@ -379,3 +380,20 @@ def test_only_admin_principals_can_resolve_approvals():
     # 定时任务自身（schedule）也属于可信人类，可以处理
     assert run(svc.deny(ap, Principal("schedule", "job-1").serialize(), "定时清理"))["status"] == "denied"
     assert run(svc.approve(ap, "admin:1"))["status"] == "error"  # 已处理
+
+
+def test_approval_detail_masks_sensitive_params_and_includes_events():
+    svc, _ = _svc()
+    spec = get_spec("kick_member")
+    cleaned = {"group_id": "100", "user_id": "20002", "token": "sk-abcdef1234567890"}
+    res = run(svc._create_approval(spec, cleaned, [], "admin", "bot-1", "L2 需要人工确认", "2026-01-01T00:00:00Z"))
+    ap_id = res["approval_id"]
+    detail = run(svc.approval_detail(ap_id))
+    assert detail is not None and detail["status"] == "pending"
+    assert detail["action"] == "kick_member" and detail["risk_label"] == "破坏性"
+    assert "sk-abcdef1234567890" not in json.dumps(detail["params"], ensure_ascii=False)
+    assert detail["params"]["token"] != "sk-abcdef1234567890"
+    assert detail["params_digest"] == svc.approvals[ap_id]["params_digest"]
+    assert detail["expires_in_s"] > 0
+    assert {e["kind"] for e in detail["audit_events"]} >= {"action.pending_approval"}
+    assert run(svc.approval_detail("missing")) is None

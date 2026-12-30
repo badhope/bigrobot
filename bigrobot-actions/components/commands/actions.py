@@ -65,6 +65,27 @@ class Actions(Command):
             yield CommandReturn(text=self.plugin.format_pending(items))
 
         @self.subcommand(
+            name="show",
+            help="查看单条审批详情（状态、参数摘要、处理人与关联审计）",
+            usage="actions show <审批ID>",
+            aliases=["detail", "info", "get"],
+        )
+        async def show(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            if context.privilege < 2:
+                yield CommandReturn(text=_ADMIN_ONLY)
+                return
+            args = list(context.crt_params or [])
+            if not args:
+                yield CommandReturn(text="用法：/actions show <审批ID>（用 /actions pending 查看 ID）")
+                return
+            await self.plugin.ensure_ready()
+            detail = await self.plugin.service.approval_detail(args[0])
+            if detail is None:
+                yield CommandReturn(text=f"审批不存在：{args[0]}")
+                return
+            yield CommandReturn(text=self.plugin.format_approval_detail(detail))
+
+        @self.subcommand(
             name="approve",
             help="批准并执行一个待审批动作",
             usage="actions approve <审批ID>",

@@ -4,6 +4,12 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-30
 
+### 第 11 轮续作（actions 审批详情 + 离线校验 CLI）
+
+- **actions 0.0.12**：新增 `/actions show <ID>`（别名 `detail`/`info`/`get`）查看单条审批详情：状态（待审批/执行中/已执行/失败/已拒绝/已过期）、脱敏摘要与参数、发起人/处理人/拒绝原因/执行结果、参数摘要与关联审计事件；查看时会把已到期仍 pending 的单子刷新为 `expired` 并补 `approval.expired` 审计，`/actions pending` 底部增加详情入口提示。
+- 新增离线校验脚本 `bigrobot-actions/scripts/verify_audit_export.py`：读取 `AuditChain.export_document()` 导出的 JSON 文件或标准输入，调用 `verify_export_document()` 校验结构链、Merkle 根与条数，退出码 0/1/2，方便不装宿主也能离线复核导出文档。
+- actions 测试 70 → **74 passed**；全量 `pytest` 436 → **440 passed**；`ruff` F/E9/B 全过。
+
 ### 借鉴学习与加固总览（10 站）
 
 - **第 1–2 站（LangBot / MaiBot）**：7 插件补齐 `requirements.txt`、LangBot 4.12+ 组件/权限对齐（Agent `agent.context` 人设摘要、`llm-model-selector`）；relations 成员互动时间线、emotes 冷却扩张。
