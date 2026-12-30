@@ -286,7 +286,7 @@ class BigRobotActionsPlugin(BasePlugin):
                 f"· {it['id']} | {it['action']}（{RISK_LABEL.get(it['risk'], '?')}）| {it['summary']} | "
                 f"发起人 {it['principal']} | {it['expires_in_s']}s 后过期"
             )
-        lines.append("批准：/actions approve <id>　拒绝：/actions deny <id>")
+        lines.append("批准：/actions approve <id>　拒绝：/actions deny <id>　全部拒绝：/actions clear [原因]")
         return "\n".join(lines)
 
     def format_catalog(self) -> str:

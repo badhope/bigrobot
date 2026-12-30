@@ -104,6 +104,16 @@ def _is_trusted_human(principal: Principal | None) -> bool:
     return principal is not None and principal.kind in (PRINCIPAL_ADMIN, PRINCIPAL_SCHEDULE)
 
 
+def is_approver_principal(raw: str) -> bool:
+    """审判批单的人必须是可信人类（管理员 / 定时任务自身）。
+
+    命令层已经限制 `/actions approve|deny|clear` 需要 privilege >= 2；这里在服务层再兜一层，
+    防止将来别的入口（控制台、脚本）绕过命令权限直接调 ActionService。
+    """
+    principal = parse_serialized(raw)
+    return _is_trusted_human(principal)
+
+
 def _origin_qq(principal: Principal) -> Optional[str]:
     origin = principal.origin
     if origin is not None and origin.kind == PRINCIPAL_QQ and origin.ident:

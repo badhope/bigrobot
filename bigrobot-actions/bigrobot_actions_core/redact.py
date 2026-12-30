@@ -56,6 +56,26 @@ def mask_value(value: Any, depth: int = 0) -> Any:
     return mask_text(str(value))
 
 
+def strip_null_bytes(value: Any) -> Any:
+    """递归去掉字符串值/键里的 U+0000（NUL），其他内容原样保留。
+
+    为什么要在「结构化值」上做、而不是对序列化后的 JSON 文本做替换：
+    JSON 文本里的 `\u0000` 可能是源码里字面量六个字符 `backslash-u-0000`，
+    对文本做替换会把这类正常内容也吃掉；只处理 Python 字符串本身则不会误伤。
+    （插件状态经 JSON 落库，部分存储后端（如 Postgres jsonb）会拒绝真实的 NUL 字符。）
+    """
+    if isinstance(value, str):
+        return value.replace("\x00", "") if "\x00" in value else value
+    if isinstance(value, dict):
+        return {
+            (k.replace("\x00", "") if isinstance(k, str) else k): strip_null_bytes(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [strip_null_bytes(v) for v in value]
+    return value
+
+
 def summarize_for_approval(action: str, params: dict, spec_summary: str = "") -> str:
     """给人工确认看的摘要：动作的人话描述 + 关键参数（已打码）。"""
     safe = mask_value(params or {})

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 from .audit import AuditChain, canonical_payload
-from .authz import Policy, Principal, decide
+from .authz import Policy, Principal, decide, is_approver_principal
 from .redact import mask_value, summarize_for_approval, to_jsonable
 from .registry import (
     REGISTRY,
@@ -117,6 +117,8 @@ class ActionService:
         return result
 
     async def approve(self, approval_id: str, decided_by: str, context_bot_uuid: str = "") -> dict:
+        if not is_approver_principal(decided_by):
+            return {"status": "error", "error": "只有机器人管理员可以批准动作"}
         ap = self.approvals.get(str(approval_id or "").strip())
         ts = self._iso()
         if ap is None:
@@ -177,6 +179,8 @@ class ActionService:
         return {"status": "failed", "approval_id": ap["id"], "action": ap["action"], "error": ap["error"]}
 
     async def deny(self, approval_id: str, decided_by: str, reason: str = "") -> dict:
+        if not is_approver_principal(decided_by):
+            return {"status": "error", "error": "只有机器人管理员可以拒绝动作"}
         ap = self.approvals.get(str(approval_id or "").strip())
         ts = self._iso()
         if ap is None:
@@ -192,6 +196,41 @@ class ActionService:
         })
         await self._persist()
         return {"status": "denied", "approval_id": ap["id"], "action": ap["action"]}
+
+    async def deny_all(self, decided_by: str, reason: str = "") -> dict:
+        """批量拒绝所有待审批单（类似会话/守护进程收尾时的清理）：逐条写审计，已过期的按过期处理。"""
+        if not is_approver_principal(decided_by):
+            return {"status": "error", "error": "只有机器人管理员可以批量拒绝动作", "count": 0, "ids": [], "expired": 0}
+        ts = self._iso()
+        now = self._now()
+        reason = str(reason or "")[:200]
+        denied: list[str] = []
+        expired: list[str] = []
+        for ap in list(self.approvals.values()):
+            if ap.get("status") != "pending":
+                continue
+            if now > float(ap.get("expires_at") or 0):
+                ap["status"] = "expired"
+                ap["decided_at"] = ts
+                self.audit.append(ts, decided_by, "approval.expired", {
+                    "approval_id": ap["id"], "action": ap["action"], "bulk": True,
+                })
+                expired.append(ap["id"])
+                continue
+            ap["status"] = "denied"
+            ap["decided_by"] = decided_by
+            ap["decided_at"] = ts
+            ap["reason"] = reason
+            self.audit.append(ts, decided_by, "approval.denied", {
+                "approval_id": ap["id"], "action": ap["action"], "reason": reason, "bulk": True,
+            })
+            denied.append(ap["id"])
+        if denied or expired:
+            await self._persist()
+        return {
+            "status": "denied", "count": len(denied), "ids": denied,
+            "expired": len(expired), "reason": reason,
+        }
 
     async def pending(self) -> list[dict]:
         now = self._now()
@@ -225,6 +264,9 @@ class ActionService:
 
     async def verify_audit(self) -> dict:
         return self.audit.verify()
+
+    def audit_fingerprint(self) -> dict:
+        return self.audit.fingerprint()
 
     def audit_tail(self, n: int = 10) -> list[dict]:
         return self.audit.tail(n)

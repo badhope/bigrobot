@@ -1,6 +1,6 @@
 # bigrobot-actions — 动作风险分级 · 审批 · 审计哈希链
 
-从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.9，插件名 `badhope/bigrobot-actions`）。
+从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.11，插件名 `badhope/bigrobot-actions`）。
 给 LLM 的平台调用装上「先分级、再判权、危险动作人工批、全程可校验」四道闸。
 
 ## 做了什么
@@ -18,15 +18,21 @@
   - L0 永远放行；L2 必须 `l2_enabled` 打开 **并且** 进审批（`leave_group` 无论如何都强制审批）；
   - 被授权 QQ 按部署档位放行 L1；陌生 QQ 触发 Agent 时只读；Agent 在 T1 只允许 `t1_allowlist` 里的动作（默认只有 `send_message`）。
 - **审批单**：`pending → executing → executed / failed / denied / expired`；带参数摘要 `params_digest`，
-  批准前校验状态、过期时间和摘要是否被改（防「先批 A、后换成 B」）；批准是一次性的，先置 `executing` 再执行。
+  批准前校验状态、过期时间和摘要是否被改（防「先批 A、后换成 B」）；批准是一次性的，先置 `executing` 再执行；
+  参数在入库/摘要/执行前统一去掉 U+0000（NUL），避免存储后端拒绝或参数被截断；服务层兜底校验处理人必须是管理员 / 定时任务；`/actions clear` 可一键拒绝全部待审批单（过期的记过期）。
 - **审计哈希链**：`action.denied / action.invalid / action.pending_approval / approval.approved / approval.denied /
   approval.expired / approval.tampered / action.executing / action.executed / action.failed` 全部按
   `sha256(prev_hash + 记录)` 串链存插件 KV，`/actions audit --verify` 可校验链是否被改动。
+  校验同时检查结构连续性：创世记录 / 裁剪锚点一致、记录编号逐条 +1、`next_id` 与链尾衔接（尾部被删也能发现）。
+- **Merkle 指纹**：每条记录哈希再做一棵二叉 Merkle 树（叶子 `0x00` / 节点 `0x01` 域分隔，奇数节点上提），
+  `AuditChain.inclusion_proof(id)` 可生成单条记录的包含证明并用 `verify_inclusion_proof()` 离线校验；
+  `/actions audit --root` 输出「链头哈希 + Merkle 根 + 裁剪锚点」，抄到外部即可事后比对历史是否被裁剪/改动；
+  `AuditChain.export_document()` + `verify_export_document()` 提供自包含的离线导出校验。
 
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-actions-0.0.9.lbpkg
+lbp install dist/badhope-bigrobot-actions-0.0.11.lbpkg
 ```
 
 权限：`storage.plugin`、`bot.read`、`bot.platform_api`、`bot.message.send`。其中 `bot.read` 用于群名片同步时列出机器人列表；安装后需在插件权限页确认授予全部声明的权限（或通过 `PUT /api/v1/plugins/badhope/bigrobot-actions/permissions` 带 `confirm=true` 确认）。
@@ -56,7 +62,8 @@ lbp install dist/badhope-bigrobot-actions-0.0.9.lbpkg
 | `/actions pending` | `p` | 列出待审批单（ID / 动作 / 风险 / 摘要 / 过期时间） |
 | `/actions approve <ID>` | `a` | 批准并一次性执行 |
 | `/actions deny <ID> [原因]` | `d` | 拒绝 |
-| `/actions audit [条数 \| --verify]` | `log` | 查看审计尾部 / 校验哈希链 |
+| `/actions clear [原因]` | `denyall` / `cancel` | 一键拒绝全部待审批动作（过期的记为过期） |
+| `/actions audit [条数 \| --verify \| --root]` | `log` | 查看审计尾部 / 校验哈希链 / 输出可外部比对的 Merkle 指纹 |
 | `/actions run <动作名> [JSON 参数]` | `r` | 以管理员身份手动走一遍风控执行 |
 | `/actions sync-cards [名字]` | `cards` / `group-cards` | 通过 aiocqhttp 平台 API 给所有群重设机器人群名片（新加群后可用） |
 | `/actions whoami` | `id` | 查看当前触发者在本风控里的身份与权限 |
@@ -64,16 +71,16 @@ lbp install dist/badhope-bigrobot-actions-0.0.9.lbpkg
 ## 数据
 
 插件存储键 `bigrobot_actions_state_v1`：`{version:1, approvals, audit}`（策略不落盘，始终以插件配置为准）；`bigrobot_actions_card_sync_v1` 存最近一次群名片同步结果。
-`export_state/import_state` 可用于备份迁移。
+`export_state/import_state` 可用于备份迁移；`AuditChain.export_document()` 额外带 `merkle_root` 与 `count`，可交给 `verify_export_document()` 离线复核。
 
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 58 passed
+python -m pytest tests -q   # 70 passed
 lbp build
 ```
 
-覆盖：注册表 31 动作与参数清洗、策略判定矩阵、审批生命周期与篡改检测、哈希链校验、审计脱敏、
+覆盖：注册表 31 动作与参数清洗（含 NUL 清理）、策略判定矩阵、审批生命周期与篡改检测、批量拒绝、哈希链校验（结构连续性 + Merkle 根/包含证明 + 离线导出）、审计脱敏、
 执行器（local/adapter/raw/send）、插件配置、工具调用、命令。
 
 ## 已知边界
@@ -81,3 +88,4 @@ lbp build
 - 依赖 `call_platform_api` 的 aiocqhttp 适配器；换到不支持的平台适配器时 raw 动作会失败并记审计。
 - 审计存插件 KV，容量受 `max_audit_entries` 限制；需要长期归档请从 KV 导出。
 - 审批命令只在聊天里由管理员处理，没有 Web 管理页。
+- 审计链与 Merkle 指纹都存本地插件 KV：能发现「改记录 / 删中间 / 尾删 / 没锚点的前缀删除」，但拥有 KV 写权限的人可以整条重算；要防这类改造，请把 `/actions audit --root` 的指纹定期抄到外部。

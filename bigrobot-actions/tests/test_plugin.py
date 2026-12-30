@@ -207,8 +207,9 @@ def test_tool_l2_disabled_by_default():
 def test_command_subcommands_registered():
     cmd = _cmd()
     assert set(cmd.registered_subcommands) == {
-        "", "status", "catalog", "pending", "approve", "deny", "audit", "run", "sync-cards", "whoami",
+        "", "status", "catalog", "pending", "approve", "deny", "clear", "audit", "run", "sync-cards", "whoami",
     }
+    assert cmd.registered_subcommands["clear"].aliases == ["denyall", "cancel"]
     assert cmd.registered_subcommands["audit"].aliases == ["log"]
     assert cmd.registered_subcommands["catalog"].aliases == ["list", "ls"]
 
@@ -218,7 +219,7 @@ def test_command_requires_admin_everywhere():
     cmd = _cmd(plugin)
     for name, args in [
         ("", []), ("status", []), ("catalog", []), ("pending", []),
-        ("approve", ["x"]), ("deny", ["x"]), ("audit", []), ("run", ["get_group_list"]), ("whoami", []),
+        ("approve", ["x"]), ("deny", ["x"]), ("clear", []), ("audit", []), ("run", ["get_group_list"]), ("whoami", []),
     ]:
         text = _cmd_run(cmd, name, args, privilege=1)
         assert "管理员" in text, name
@@ -341,3 +342,40 @@ def test_corrupt_state_is_ignored():
     r = _tool_call(plugin, "get_group_list")
     assert r["status"] == "executed"
     assert len(plugin.service.audit) == 2
+
+
+# ---------------- 第 5 站：指纹命令 / 批量拒绝命令 ----------------
+
+def test_command_audit_root_fingerprint():
+    plugin, _ = _make()
+    cmd = _cmd(plugin)
+    assert "为空" in _cmd_run(cmd, "audit", ["--root"])
+    _cmd_run(cmd, "run", ["get_status"])
+    out = _cmd_run(cmd, "audit", ["--root"])
+    fp = plugin.service.audit.fingerprint()
+    assert "Merkle 根：" + fp["merkle_root"] in out
+    assert "链头哈希：" + fp["head"] in out
+    assert "共 2 条记录" in out
+    assert "校验通过" in _cmd_run(cmd, "audit", ["--verify"])
+
+
+def test_command_clear_denies_all_pending():
+    plugin, host = _make({"l2_enabled": True})
+    cmd = _cmd(plugin)
+    assert "管理员" in _cmd_run(cmd, "clear", [], privilege=1)
+    assert "没有待审批" in _cmd_run(cmd, "clear", [])
+
+    r1 = _tool_call(plugin, "kick_member", {"group_id": "100", "user_id": "20002"})
+    r2 = _tool_call(plugin, "kick_member", {"group_id": "100", "user_id": "20003"})
+    assert r1["status"] == "pending_approval" and r2["status"] == "pending_approval"
+
+    out = _cmd_run(cmd, "clear", ["测试清理"])
+    assert "已拒绝 2 条待审批动作" in out
+    assert r1["approval_id"] in out and r2["approval_id"] in out
+    assert "没有待审批" in _cmd_run(cmd, "pending")
+    assert host.api_calls == []
+    kinds = [e["kind"] for e in plugin.service.audit.entries]
+    assert kinds.count("approval.denied") == 2
+    assert "校验通过" in _cmd_run(cmd, "audit", ["--verify"])
+    cleared = [json.loads(e["payload"]) for e in plugin.service.audit.entries if e["kind"] == "approval.denied"]
+    assert all(p["reason"] == "测试清理" and p["bulk"] is True for p in cleared)

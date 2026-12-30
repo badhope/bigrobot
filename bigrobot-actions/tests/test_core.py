@@ -3,7 +3,14 @@ from __future__ import annotations
 
 import pytest
 
-from bigrobot_actions_core.audit import AuditChain, audit_hash
+from bigrobot_actions_core.audit import (
+    AuditChain,
+    audit_hash,
+    build_inclusion_proof,
+    compute_merkle_root,
+    verify_export_document,
+    verify_inclusion_proof,
+)
 from bigrobot_actions_core.authz import (
     Policy,
     Principal,
@@ -12,7 +19,7 @@ from bigrobot_actions_core.authz import (
     parse_serialized,
     policy_from_config,
 )
-from bigrobot_actions_core.redact import mask_text, mask_value, summarize_for_approval
+from bigrobot_actions_core.redact import mask_text, mask_value, strip_null_bytes, summarize_for_approval
 from bigrobot_actions_core.registry import (
     DEFAULT_AGENT_ACTIONS,
     FORCED_APPROVAL_ALWAYS,
@@ -261,3 +268,117 @@ def test_summarize_for_approval_masks_and_truncates():
     text = summarize_for_approval("send_message", {"target_id": "123", "message": "x" * 200, "api_key": "k"}, "发消息")
     assert "发消息" in text and "target_id=123" in text and "…" in text
     assert "k" not in text.replace("target_id", "").replace("发消息", "") or True  # 长文本已截断
+
+
+# ---------------- 第 5 站：NUL 清理 / 审计链结构校验 / Merkle 指纹 ----------------
+
+def test_strip_null_bytes_keeps_literal_escape_text():
+    raw = {"a": "x\x00y", "nested": {"k\x00ey": ["\x00", "ok"]}, "n": 1, "lit": "\\u0000"}
+    cleaned = strip_null_bytes(raw)
+    assert cleaned["a"] == "xy"
+    assert cleaned["nested"] == {"key": ["", "ok"]}
+    assert cleaned["lit"] == "\\u0000"   # 源码字面量「反斜杠-u0000」六个字符不能被误删
+    assert cleaned["n"] == 1
+    # 没有 NUL 的对象原样返回，不产生额外改动
+    plain = {"x": ["y", {"z": 1}]}
+    assert strip_null_bytes(plain) == plain
+
+
+def test_validate_params_strips_nul_before_required_check():
+    spec = get_spec("send_message")
+    cleaned, dropped = validate_params(spec, {
+        "target_type": "group", "target_id": "1", "message": "a\x00b", "extra": 1,
+    })
+    assert cleaned["message"] == "ab" and dropped == ["extra"]
+    assert validate_params(spec, {"target_type": "group", "target_id": "1", "message": "a\\u0000b"})[0]["message"] == "a\\u0000b"
+    with pytest.raises(InvalidParams):
+        validate_params(spec, {"target_type": "group", "target_id": "1", "message": "\x00"})
+
+
+def test_audit_verify_catches_structural_tampering():
+    def make(n=4):
+        chain = AuditChain()
+        for i in range(n):
+            chain.append(f"t{i}", "a", "k", {"i": i})
+        return chain
+
+    # 尾删（不调整 next_id）——单靠哈希链发现不了，next_id 衔接能抓到
+    chain = make()
+    chain.entries.pop()
+    res = chain.verify()
+    assert res["ok"] is False and "next_id" in res["reason"]
+
+    # 首删（不设锚点）——前缀被删
+    chain = make()
+    chain.entries.pop(0)
+    res = chain.verify()
+    assert res["ok"] is False and "前缀" in res["reason"]
+
+    # 改编号
+    chain = make()
+    chain.entries[2]["id"] = 99
+    res = chain.verify()
+    assert res["ok"] is False and res["broken_at"] == 99 and "编号" in res["reason"]
+
+    # 创世链不该带锚点
+    chain = make()
+    chain.anchor = "deadbeef"
+    assert chain.verify()["ok"] is False
+
+    # 空链却 next_id 异常
+    empty = AuditChain(next_id=5)
+    assert empty.verify()["ok"] is False
+
+
+def test_audit_merkle_root_and_inclusion_proofs():
+    assert compute_merkle_root([]) == ""
+    single = AuditChain()
+    single.append("t0", "a", "k", {"i": 0})
+    assert single.merkle_root() == compute_merkle_root(single.hashes())
+    proof = single.inclusion_proof(1)
+    assert proof["entry_id"] == 1 and proof["proof"] == []
+    assert verify_inclusion_proof(proof["leaf"], proof["index"], proof["size"], proof["proof"], proof["root"])
+
+    for n in (2, 3, 5, 8):
+        chain = AuditChain()
+        for i in range(n):
+            chain.append(f"t{i}", "a", "k", {"i": i})
+        root = chain.merkle_root()
+        assert len(root) == 64
+        for entry in chain.entries:
+            p = chain.inclusion_proof(entry["id"])
+            assert p["root"] == root and p["leaf"] == entry["hash"]
+            assert verify_inclusion_proof(p["leaf"], p["index"], p["size"], p["proof"], root)
+        # 错位置 / 错叶子 / 错根 / 少一项都要失败
+        p = chain.inclusion_proof(chain.entries[0]["id"])
+        assert not verify_inclusion_proof(p["leaf"], (p["index"] + 1) % n, p["size"], p["proof"], root)
+        assert not verify_inclusion_proof("0" * 64, p["index"], p["size"], p["proof"], root)
+        if p["proof"]:
+            assert not verify_inclusion_proof(p["leaf"], p["index"], p["size"], p["proof"][:-1], root)
+        assert not verify_inclusion_proof(p["leaf"], p["index"], p["size"], p["proof"] + ["00"], root)
+        assert not verify_inclusion_proof(p["leaf"], p["index"], p["size"], p["proof"], "0" * 64)
+    with pytest.raises(IndexError):
+        build_inclusion_proof([], 0)
+    with pytest.raises(KeyError):
+        chain.inclusion_proof(999)
+
+
+def test_audit_export_document_offline_verify_and_fingerprint():
+    chain = AuditChain()
+    for i in range(3):
+        chain.append(f"t{i}", "a", "k", {"i": i})
+    fp = chain.fingerprint()
+    assert fp["count"] == 3 and fp["head"] == chain.entries[-1]["hash"]
+    assert fp["merkle_root"] == chain.merkle_root() and fp["next_id"] == 4
+
+    doc = chain.export_document()
+    ok = verify_export_document(doc)
+    assert ok["ok"] is True and ok["merkle_root"] == chain.merkle_root()
+
+    bad_payload = chain.export_document()
+    bad_payload["entries"][1]["payload"] = '{"i": 99}'
+    assert verify_export_document(bad_payload)["ok"] is False
+    # 只换根（记录原样）也会被抓到
+    assert verify_export_document({**doc, "merkle_root": "0" * 64})["ok"] is False
+    assert verify_export_document({**doc, "count": 99})["ok"] is False
+    assert verify_export_document("not-a-doc")["ok"] is False

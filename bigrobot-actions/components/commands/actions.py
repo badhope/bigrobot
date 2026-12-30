@@ -117,9 +117,34 @@ class Actions(Command):
                 yield CommandReturn(text=f"未能拒绝：{res.get('error') or res.get('status')}")
 
         @self.subcommand(
+            name="clear",
+            help="一键拒绝全部待审批动作",
+            usage="actions clear [原因]",
+            aliases=["denyall", "cancel"],
+        )
+        async def clear_pending(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            if context.privilege < 2:
+                yield CommandReturn(text=_ADMIN_ONLY)
+                return
+            args = list(context.crt_params or [])
+            reason = " ".join(args).strip() if args else "管理员批量拒绝"
+            await self.plugin.ensure_ready()
+            principal = _principal(context)
+            res = await self.plugin.service.deny_all(principal.serialize(), reason)
+            if not res.get("count") and not res.get("expired"):
+                yield CommandReturn(text="当前没有待审批的动作。")
+                return
+            text = f"已拒绝 {res.get('count', 0)} 条待审批动作"
+            if res.get("expired"):
+                text += f"（另有 {res['expired']} 条已过期）"
+            if res.get("ids"):
+                text += f"：{', '.join(res['ids'])}"
+            yield CommandReturn(text=text + "。")
+
+        @self.subcommand(
             name="audit",
-            help="查看审计链尾部，或校验整条链是否被改动（--verify）",
-            usage="actions audit [条数 | --verify]",
+            help="查看审计链尾部，或校验整条链是否被改动（--verify），或输出可外部比对的指纹（--root）",
+            usage="actions audit [条数 | --verify | --root]",
             aliases=["log"],
         )
         async def audit(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
@@ -138,12 +163,27 @@ class Actions(Command):
                         text=f"审计链校验失败：在第 {res.get('broken_at')} 条附近断开（{res.get('reason')}），共 {res.get('checked', 0)} 条。"
                     )
                 return
+            if args and args[0] in ("--root", "-r", "root", "fingerprint"):
+                fp = service.audit_fingerprint()
+                if not fp.get("count"):
+                    yield CommandReturn(text="审计链为空，暂无指纹。")
+                    return
+                lines = [
+                    f"审计指纹：共 {fp['count']} 条记录（id 至 {fp.get('next_id', 1) - 1}）",
+                    f"链头哈希：{fp['head']}",
+                    f"Merkle 根：{fp['merkle_root']}",
+                ]
+                if fp.get("anchor"):
+                    lines.append(f"裁剪锚点：{fp['anchor']}")
+                lines.append("把这条消息记到外部即可事后比对：历史被裁剪或任何一条被改动，重算的根都会对不上。")
+                yield CommandReturn(text="\n".join(lines))
+                return
             n = 10
             if args:
                 try:
                     n = max(1, min(50, int(args[0])))
                 except ValueError:
-                    yield CommandReturn(text="用法：/actions audit [条数 | --verify]")
+                    yield CommandReturn(text="用法：/actions audit [条数 | --verify | --root]")
                     return
             yield CommandReturn(text=self.plugin.format_audit(service.audit_tail(n)))
 

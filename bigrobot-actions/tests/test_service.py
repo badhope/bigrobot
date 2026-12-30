@@ -306,3 +306,76 @@ def test_approve_unknown_id_is_error():
     svc, _ = _svc()
     assert run(svc.approve("nope", "admin:1"))["status"] == "error"
     assert run(svc.deny("nope", "admin:1"))["status"] == "error"
+
+
+# ---------------- 第 5 站：NUL 字节清理 / 批量拒绝 ----------------
+
+def test_nul_bytes_stripped_before_approval_digest_and_execution():
+    ex = RecordingExecutor()
+    svc, _ = _svc(ex)
+    res = run(svc.request("set_group_special_title", {
+        "group_id": "100", "user_id": "20002", "special_title": "头\x00衔\\u0000",
+    }, AGENT, "bot-1"))
+    assert res["status"] == "pending_approval"
+    ap = svc.approvals[res["approval_id"]]
+    expected = {"group_id": "100", "user_id": "20002", "special_title": "头衔\\u0000"}
+    assert ap["params"] == expected
+    assert ap["params_digest"] == params_digest(expected)
+    assert "\x00" not in ap["summary"]
+
+    out = run(svc.approve(res["approval_id"], "admin:1"))
+    assert out["status"] == "executed"
+    assert ex.calls == [("set_group_special_title", expected, "bot-1")]
+    assert all("\x00" not in e["payload"] for e in svc.audit.entries)
+    assert svc.audit.verify()["ok"] is True
+
+
+def test_all_nul_required_param_counts_as_missing():
+    svc, _ = _svc()
+    res = run(svc.request("send_message", {
+        "target_type": "group", "target_id": "1", "message": "\x00\x00",
+    }, ADMIN, "bot-1"))
+    assert res["status"] == "error" and "message" in res["error"]
+    assert svc.audit.entries[-1]["kind"] == "action.invalid"
+
+
+def test_deny_all_rejects_pending_and_expires_stale():
+    ex = RecordingExecutor()
+    clock = FakeClock()
+    svc, saves = _svc(ex, clock)
+    a1 = run(svc.request("kick_member", {"group_id": "1", "user_id": "2"}, AGENT, "bot-1"))["approval_id"]
+    a2 = run(svc.request("kick_member", {"group_id": "1", "user_id": "3"}, AGENT, "bot-1"))["approval_id"]
+    clock.advance(400)  # a1/a2 过期待清理
+    a3 = run(svc.request("leave_group", {"group_id": "1"}, AGENT, "bot-1"))["approval_id"]
+
+    res = run(svc.deny_all("admin:1", "收尾清理"))
+    assert res["count"] == 1 and res["ids"] == [a3] and res["expired"] == 2
+    assert svc.approvals[a1]["status"] == "expired" and svc.approvals[a2]["status"] == "expired"
+    assert svc.approvals[a3]["status"] == "denied"
+    assert svc.approvals[a3]["decided_by"] == "admin:1" and svc.approvals[a3]["reason"] == "收尾清理"
+    assert ex.calls == []
+    assert run(svc.pending()) == []
+    denied = [e for e in svc.audit.entries if e["kind"] == "approval.denied"]
+    assert len(denied) == 1 and json.loads(denied[0]["payload"])["bulk"] is True
+    assert sum(1 for e in svc.audit.entries if e["kind"] == "approval.expired") == 2
+    assert svc.audit.verify()["ok"] is True
+    assert run(svc.approve(a3, "admin:1"))["status"] == "error"
+
+    before_saves = len(saves)
+    again = run(svc.deny_all("admin:1", "重复清理"))
+    assert again["count"] == 0 and again["expired"] == 0
+    assert len(saves) == before_saves  # 没有可处理项就不落盘
+
+
+def test_only_admin_principals_can_resolve_approvals():
+    ex = RecordingExecutor()
+    svc, _ = _svc(ex)
+    ap = run(svc.request("kick_member", {"group_id": "1", "user_id": "2"}, AGENT, "bot-1"))["approval_id"]
+    for who in ("qq:10001", AGENT.serialize(), "nonsense", ""):
+        assert "管理员" in run(svc.approve(ap, who))["error"]
+        assert "管理员" in run(svc.deny(ap, who, "x"))["error"]
+        assert "管理员" in run(svc.deny_all(who))["error"]
+    assert svc.approvals[ap]["status"] == "pending" and ex.calls == []
+    # 定时任务自身（schedule）也属于可信人类，可以处理
+    assert run(svc.deny(ap, Principal("schedule", "job-1").serialize(), "定时清理"))["status"] == "denied"
+    assert run(svc.approve(ap, "admin:1"))["status"] == "error"  # 已处理

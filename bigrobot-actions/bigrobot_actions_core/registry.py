@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from .redact import strip_null_bytes
+
 Risk = Literal[0, 1, 2]
 
 RISK_L0: Risk = 0
@@ -181,7 +183,8 @@ def validate_params(spec: ActionSpec, params: dict) -> tuple[dict, list[str]]:
     if not isinstance(params, dict):
         raise InvalidParams("params 必须是对象")
     allowed = set(spec.args)
-    cleaned = {k: v for k, v in params.items() if k in allowed}
+    # 先在结构化值上去掉 NUL（含嵌套），再做必填校验，避免「全是 NUL」的参数绕过非空检查
+    cleaned = strip_null_bytes({k: v for k, v in params.items() if k in allowed})
     missing = [k for k in spec.required if cleaned.get(k) in (None, "")]
     if missing:
         raise InvalidParams(f"缺少必填参数：{', '.join(missing)}")
