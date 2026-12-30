@@ -138,6 +138,7 @@ class BigRobotGuardPlugin(BasePlugin):
         self._busy_seq: dict[str, int] = {}
         self._pending_names: dict[str, list[str]] = {}
         self._watch_tasks: set = set()
+        self._send_locks: dict[str, asyncio.Lock] = {}
         self.humanize_enabled = True
         self.typing_cps = DEFAULT_TYPING_CPS
         self.delay_cap = DEFAULT_DELAY_CAP
@@ -292,6 +293,14 @@ class BigRobotGuardPlugin(BasePlugin):
 
     def _busy_key(self, is_group: bool, chat_id: str) -> str:
         return f"{'group' if is_group else 'person'}:{chat_id}"
+
+    def send_lock(self, chat_id: str) -> asyncio.Lock:
+        """同一群同一时刻只允许一条回复进入节流/延迟段，避免延迟 sleep 期间并发回复都以为可以立刻发。"""
+        lock = self._send_locks.get(chat_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._send_locks[chat_id] = lock
+        return lock
 
     def is_busy(self, is_group: bool, chat_id: str, now: float | None = None) -> bool:
         if not self.busy_guard_enabled:

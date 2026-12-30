@@ -344,6 +344,49 @@ class DefaultEventListener(EventListener):
 
     # ------------------------------------------------------------------ 3) 输出护栏 + 拟人节流
 
+    async def _pace_reply(self, plugin, event_context, text: str, is_group: bool, chat_id: str) -> bool:
+        """拟人节流：同一群串行化（锁覆盖 wait/delay/record），避免 sleep 期间并发回复抢跑。"""
+        if not plugin.humanize_enabled or not text:
+            return True
+        lock = plugin.send_lock(chat_id) if is_group else None
+        if lock is not None:
+            await lock.acquire()
+        try:
+            if is_group:
+                wait = plugin.throttle.wait_seconds(chat_id)
+                if wait < 0:
+                    plugin.stats["hourly_cap_dropped"] = (
+                        plugin.stats.get("hourly_cap_dropped", 0) + 1
+                    )
+                    event_context.prevent_default()
+                    event_context.prevent_postorder()
+                    plugin.take_pending_mentions(is_group, chat_id)
+                    plugin.release_busy(is_group, chat_id, cooldown=0.0)
+                    await plugin.persist()
+                    logger.warning(
+                        "bigrobot-guard: group %s reached hourly cap (%s/h), reply dropped",
+                        chat_id,
+                        plugin.throttle.cap,
+                    )
+                    return False
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            delay = send_delay(
+                len(text),
+                is_group,
+                plugin.rng,
+                typing_cps=plugin.typing_cps,
+                delay_cap=plugin.delay_cap,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+            if is_group:
+                plugin.throttle.record(chat_id)
+            return True
+        finally:
+            if lock is not None:
+                lock.release()
+
     async def _on_responded(self, event_context: context.EventContext):
         plugin = self.plugin
         await plugin.ensure_ready()
@@ -444,38 +487,9 @@ class DefaultEventListener(EventListener):
                     logger.exception("bigrobot-guard: failed to append pending mention notice")
                 text = new_text
 
-        # 3.2 拟人节流：群聊最小间隔 + 每小时上限 + 打字延迟
-        if plugin.humanize_enabled and text:
-            if is_group:
-                wait = plugin.throttle.wait_seconds(chat_id)
-                if wait < 0:
-                    plugin.stats["hourly_cap_dropped"] = (
-                        plugin.stats.get("hourly_cap_dropped", 0) + 1
-                    )
-                    event_context.prevent_default()
-                    event_context.prevent_postorder()
-                    plugin.take_pending_mentions(is_group, chat_id)
-                    plugin.release_busy(is_group, chat_id, cooldown=0.0)
-                    await plugin.persist()
-                    logger.warning(
-                        "bigrobot-guard: group %s reached hourly cap (%s/h), reply dropped",
-                        chat_id,
-                        plugin.throttle.cap,
-                    )
-                    return
-                if wait > 0:
-                    await asyncio.sleep(wait)
-            delay = send_delay(
-                len(text),
-                is_group,
-                plugin.rng,
-                typing_cps=plugin.typing_cps,
-                delay_cap=plugin.delay_cap,
-            )
-            if delay > 0:
-                await asyncio.sleep(delay)
-            if is_group:
-                plugin.throttle.record(chat_id)
+        # 3.2 拟人节流：群聊最小间隔 + 每小时上限 + 打字延迟（同群串行，防并发抢跑）
+        if not await self._pace_reply(plugin, event_context, text, is_group, chat_id):
+            return
 
         # 3.3 记录我们发出的消息（给循环护栏的「在回我们 / 回声 / 秒回」用）
         if plugin.loop_guard_enabled and text:

@@ -63,6 +63,19 @@ def _as_float(value, default: float) -> float:
     except (TypeError, ValueError):
         return default
 
+def _as_int(value, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(float(value.strip()))
+        except ValueError:
+            return default
+    return default
+
+
 
 def _plain(value) -> str:
     """把枚举/字符串统一成小写字符串（LauncherTypes.GROUP → group）。"""
@@ -130,6 +143,7 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.inject_mode = "append"
         self.default_persona = "demo"
         self.gate_mode = "rewrite"
+        self.gate_max_rounds = 1
         self.model_uuid = ""
         self.rewrite_timeout_s = 30.0
         self.attach_images_enabled = True
@@ -149,6 +163,7 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.default_persona = default_id if default_id in self.cards else "demo"
         gm = str(cfg.get("gate_mode") or "rewrite").strip().lower()
         self.gate_mode = gm if gm in VALID_MODES else "rewrite"
+        self.gate_max_rounds = max(1, min(3, _as_int(cfg.get("gate_max_rounds"), 1)))
         self.model_uuid = str(cfg.get("model_uuid") or "").strip()
         self.rewrite_timeout_s = min(120.0, max(5.0, _as_float(cfg.get("rewrite_timeout_s"), 30.0)))
         self.caps_items = self._parse_caps(cfg.get("persona_caps_items"))
@@ -620,7 +635,7 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.sync_config()
         original = text or ""
         out = {"text": original, "changed": False, "action": "keep",
-               "issues_before": [], "issues_after": [], "error": None}
+               "issues_before": [], "issues_after": [], "rounds": 0, "error": None}
         if not original.strip() or self.gate_mode == "off":
             return out
         try:
@@ -647,46 +662,59 @@ class BigRobotPersonaPlugin(BasePlugin):
 
             base_score = self._score_with_guard(original, query, card, channel)
             best_text, best_score, action = original, base_score, "keep"
+            current_text, current_issues = original, issues
+            rounds_done = 0
 
-            if self.gate_mode == "rewrite":
-                rewritten = await quality.rewrite(original, issues, query=query,
-                                                  persona=self.card_text(card) if card else "", llm=llm)
-                if rewritten and rewritten != original:
-                    score = self._score_with_guard(rewritten, query, card, channel)
-                    if score > base_score:
-                        best_text, best_score, action = rewritten, score, "rewrite"
-                        self.stats["rewritten"] += 1
-                if action == "keep":
-                    self.stats["rewrite_failed"] += 1
-            else:  # ensemble：改写 + 重新生成 两版并行，按规则择优
-                rewritten, regenerated = await asyncio.gather(
-                    quality.rewrite(original, issues, query=query,
-                                    persona=self.card_text(card) if card else "", llm=llm),
-                    quality.regenerate_answer(query, self.card_text(card) if card else "",
-                                              bad_text=original, llm=llm),
-                )
-                candidates = [("rewrite", rewritten), ("regen", regenerated)]
+            # gate_max_rounds：第一轮改写后若仍命中高危/空转问题，最多再给 2 次机会（1-3 轮）；
+            # 每轮都以当前最佳文本为输入、按规则分严格递增才采纳，问题清干净就提前停。
+            for _round in range(self.gate_max_rounds):
+                if not current_text or not quality.needs_rewrite(current_issues):
+                    break
+                rounds_done += 1
+                if self.gate_mode == "rewrite":
+                    rewritten = await quality.rewrite(current_text, current_issues, query=query,
+                                                      persona=self.card_text(card) if card else "", llm=llm)
+                    candidates = [("rewrite", rewritten)]
+                else:  # ensemble：改写 + 重新生成 两版并行，按规则择优
+                    rewritten, regenerated = await asyncio.gather(
+                        quality.rewrite(current_text, current_issues, query=query,
+                                        persona=self.card_text(card) if card else "", llm=llm),
+                        quality.regenerate_answer(query, self.card_text(card) if card else "",
+                                                  bad_text=current_text, llm=llm),
+                    )
+                    candidates = [("rewrite", rewritten), ("regen", regenerated)]
+                improved = False
                 for name, cand in candidates:
-                    if not cand or cand == original:
+                    if not cand or cand == current_text:
                         continue
                     score = self._score_with_guard(cand, query, card, channel)
                     if score > best_score:
                         best_text, best_score, action = cand, score, name
-                if action == "keep":
-                    self.stats["rewrite_failed"] += 1
-                else:
-                    self.stats["rewritten"] += 1
-                    if action == "regen":
-                        self.stats["regen"] += 1
-                    self.stats["ensemble_chosen"] += 1
+                        improved = True
+                if not improved:
+                    break
+                after_issues, _ = self.audit_reply(best_text, query, skey, channel)
+                if not quality.needs_rewrite(after_issues):
+                    break
+                if best_text == current_text:
+                    break
+                current_text, current_issues = best_text, after_issues
 
             if action == "keep":
+                if rounds_done:
+                    self.stats["rewrite_failed"] += 1
                 self._record(self._entry("keep", issues, original, original))
+                out["rounds"] = rounds_done
                 return out
 
+            self.stats["rewritten"] += 1
+            if self.gate_mode != "rewrite":
+                if action == "regen":
+                    self.stats["regen"] += 1
+                self.stats["ensemble_chosen"] += 1
             after_issues, _ = self.audit_reply(best_text, query, skey, channel)
             out.update({"text": best_text, "changed": True, "action": action,
-                        "issues_after": after_issues})
+                        "issues_after": after_issues, "rounds": rounds_done})
             self._record(self._entry(action, issues, original, best_text))
             return out
         except Exception as e:  # noqa: BLE001 - 质量闸门绝不能拖垮回复

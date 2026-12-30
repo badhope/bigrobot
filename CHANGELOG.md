@@ -2,6 +2,23 @@
 
 BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，旧项目、旧截图、旧构建包与旧分支不保留。
 
+## 2026-12-30
+
+### 借鉴学习与加固总览（10 站）
+
+- **第 1–2 站（LangBot / MaiBot）**：7 插件补齐 `requirements.txt`、LangBot 4.12+ 组件/权限对齐（Agent `agent.context` 人设摘要、`llm-model-selector`）；relations 成员互动时间线、emotes 冷却扩张。
+- **第 3–4 站（AstrBot / LlamaFirewall / NeMo / Guardrails AI）**：guard 引用原文送检、Unicode 归一化与隐藏字符拦截、上下文膨胀拦截、输出侧 PII 脱敏；guard 0.0.18 给拟人节流加同群异步锁（`_pace_reply` 覆盖 wait/delay/record），修复延迟 sleep 期间并发回复抢跑；base64/hex 编码绕过固化为红队边界用例（不加规则）。
+- **第 5 站（HumanLayer / OpenAI Agents SDK / immudb）**：actions NUL 清理、审批人身份兜底、`/actions clear` 批量拒绝、审计链结构校验、Merkle 指纹/包含证明/离线导出校验、`/actions audit --root`；0.0.11。
+- **第 6 站（Mem0 / Letta）**：relations 相似印象合并（`MERGE_RATIO=0.82` 防误合并）、关键词召回 `search_memories`、`/印象 搜` 与 `recall_memory` LLM 工具；0.0.9。
+- **第 7 站（Trafilatura / MarkItDown / safehttpx）**：webguard DNS 校验后固定公网 IP 连接（Host/SNI 保留域名、多 IP 重试、重定向逐跳重解析）防 rebinding；HTML/DOCX 输出 Markdown 结构（标题/列表/表格，`markdown_output` 可关）；`manifest` 0.0.6。
+- **第 8 站（NoneBot2 / Koishi）**：relations / guard / emotes 实现 `on_installation_revoked`，插件停用/卸载/升级时取消延迟落盘、超时兜底看门狗、未发完的分段气泡任务；版本 0.0.9 / 0.0.18 / 0.0.10。
+- **第 9 站（Pake / koishi-desktop / koishi-android）**：桌面端新增 `launchAtLogin` 开机自动启动（托盘开关 + 系统登录项同步，配置导入导出含该字段）与 `Ctrl+W` 按 `closeToTray` 隐藏/关闭窗口；设置页快捷键提示同步并重新截图自查；桌面单测 9 → 10。
+- **第 10 站（总回归）**：
+  - persona 新增 `gate_max_rounds`（1-3，默认 1）多轮重写/重答：每轮规则分严格提高才采纳、问题清干净提前停；0.1.5。
+  - 全量 `pytest` **436 passed**（persona 80 / guard 103 / actions 70 / emotes 59 / relations 38 / webguard 80 / tools 6），基线 374 起只增不降；7 插件 `ruff` F/E9/B 全过。
+  - 7 个插件 `lbp build` 全部构建成功（persona 0.1.5 / guard 0.0.18 / actions 0.0.11 / emotes 0.0.10 / relations 0.0.9 / webguard 0.0.6 / tools 0.0.3）。
+  - 桌面端 `node --test` 10 项通过；Android 代码未改（`ShellUtilsTest` 31 项保持）；Headless Chromium 重新截图自查主题亮/暗与桌面设置页；`docs/screenshots/client-setup.png` 更新。
+
 ## 2026-12-27
 
 ### bigrobot-persona 0.1.4

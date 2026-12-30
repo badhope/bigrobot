@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-persona
   repository: https://github.com/badhope/bigrobot
-  version: 0.1.4
+  version: 0.1.5
   description:
     en_US: 'Character cards, persona injection and an output quality gate: renders 21 data-card personas into the Chat system prompt and audits replies with deterministic rules (AI self-talk, service tone, markdown, emoji, length, medical/crisis safety, repetition) plus character guards. High-severity issues can trigger an optional LLM rewrite or rewrite-vs-regenerate ensemble.'
     zh_Hans: '通用角色卡与人设质量框架：把 data/characters 下的角色卡渲染成系统提示词注入 Chat 管线（内置 21 张卡（含 5 张经典文学讽刺占位角色，槽位可覆盖），demo 为中性示例）；回复发出前按确定性规则体检（自称 AI、客服腔、模型泄露、markdown、emoji、超长、医疗越界、只喊口号、复读、半截话等）并叠加角色守卫，命中高危时可按配置调用宿主模型重写或改写+重答择优；支持识图与能力边界声明。具体角色内容与专属策略由使用方自行提供，不随模板仓库分发。'
@@ -95,6 +95,16 @@ spec:
         en_US: 'off: do nothing. audit: rule-check and count only, never touch the reply. rewrite: on high-severity or hollow replies, call the host LLM once to rewrite/regenerate and keep it only if the rule score improves. ensemble: run rewrite and regenerate in parallel and pick the best-scoring one (needs models.invoke).'
         zh_Hans: 'off：关闭；audit：只体检记统计、不改回复；rewrite：命中高危/空转时调用宿主模型重写（或重答）一次，规则分更高才采用；ensemble：改写与重新生成两版并行，按规则分择优。rewrite/ensemble 需要 models.invoke 权限。'
       default: rewrite
+      required: false
+    - name: gate_max_rounds
+      type: integer
+      label:
+        en_US: Max rewrite rounds (1-3)
+        zh_Hans: 最大重写轮数（1-3）
+      description:
+        en_US: 'How many LLM rewrite/regenerate rounds the quality gate may run when the first rewrite still has high-severity or hollow issues (1-3, default 1). Each round only accepts a candidate with a strictly higher rule score, and stops early once issues are clear.'
+        zh_Hans: '质量闸门最多重写/重答几轮（1-3，默认 1）：第一轮改写后仍命中高危/空转问题时继续下一轮，每轮只在规则分严格更高时采纳，问题清干净就提前停止。'
+      default: 1
       required: false
     - name: model_uuid
       type: llm-model-selector

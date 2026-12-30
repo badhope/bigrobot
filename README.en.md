@@ -28,13 +28,13 @@ The screenshots below come from the generic placeholder template in `frontend-th
 
 | Plugin | Directory | Purpose |
 | --- | --- | --- |
-| Persona and quality gate | `bigrobot-persona/` | Persona card injection, image understanding, reply quality rules, persona guard, optional LLM rewrite/regenerate, evaluation harness |
+| Persona and quality gate | `bigrobot-persona/` | Persona card injection, image understanding, reply quality rules, persona guard, optional LLM rewrite/regenerate (1-3 rounds via `gate_max_rounds`), evaluation harness |
 | Group guard | `bigrobot-guard/` | Ingress rate limit / busy lock, prompt-injection and sensitive-input guard, output leak blocking, human-like pacing, loop guard |
 | Emotes and memes | `bigrobot-emotes/` | QQ face rendering, configurable sticker library, `[表情包:关键词]` tag, human-like segmented sending |
 | Member impressions | `bigrobot-relations/` | Name / nickname / note memory, recent group context, on-demand history fetch, long-term memory tools |
 | Action risk control | `bigrobot-actions/` | Action risk tiers, approvals, hash-chained audit log, optional group card sync |
 | Daily tools | `bigrobot-tools/` | Time, weather, calculator, unit conversion |
-| Safe fetching | `bigrobot-webguard/` | SSRF-guarded web / text / PDF / Word fetching and search |
+| Safe fetching | `bigrobot-webguard/` | SSRF-guarded fetching (public-IP pinned connections against DNS rebinding), Markdown-structured web / text / PDF / Word extraction and search |
 | Console theme template | `frontend-theme/` | Reusable Signal Desk console visual system (light/dark tokens + static demo page), no real brand or data |
 
 See each plugin's `README.md` for configuration details.
@@ -101,15 +101,16 @@ README.en.md           English README
 
 ## Development and verification
 
-Latest local verification (2026-12-27):
+Latest local verification (2026-12-30):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 374 tests pass.
-- Console frontend: `tsc --noEmit` passes; 341 unit tests pass; `npm run build` succeeds.
-- Desktop client: `node --test clients/desktop/test/lib.test.cjs` 9 tests pass; Electron smoke passes.
-- Android: `ShellUtilsTest` 31 JVM assertions pass; APK v2/v3 signature verification passes.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 436 tests pass (persona 80 / guard 103 / actions 70 / emotes 59 / relations 38 / webguard 80 / tools 6); `lbp build` succeeds for all 7 `.lbpkg` packages.
+- Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×820 setup page without overflow).
+- Desktop client: `node --test clients/desktop/test/lib.test.cjs` 10 tests pass; `node --check main.cjs / lib.cjs` passes.
+- Android: `ShellUtilsTest` 31 JVM assertions (Android code unchanged in this round; not re-run here because javac/ECJ is unavailable).
 
 ## Changelog
 
+- **2026-12-30**: Completed the 10-station study and hardening pass: persona multi-round quality-gate rewrite (`gate_max_rounds`), guard normalization/hidden-text/context-bloat/PII guards and per-group serialized pacing, relations similar-note merge and keyword recall (`/印象 搜`, `recall_memory`), actions approver checks/bulk deny/audit-chain verification and Merkle proofs, emotes cooldown dilation, webguard DNS-pinned connections and Markdown-structured HTML/DOCX extraction, plugin background-task cleanup on installation revoke, desktop launch-at-login and `Ctrl+W` hide/close; plugin tests grew from 374 to 436 passed, all 7 `lbp build` packages succeed.
 - **2026-12-27**: Positioning unified as “an open-source AI Agent operations and safety platform for group chats”; README gained a branded header, jump links, Chinese/English switch and generic template previews; added `README.en.md` and `docs/screenshots/`.
 - **2026-12-27**: Shell clients upgraded to v1.2.0 (named profiles, config import/export, health monitoring backoff, Android downloads and overflow menu, etc.).
 - **2026-12-27**: 7 plugins and the frontend dropped legacy compatibility and dead code; all checks pass.

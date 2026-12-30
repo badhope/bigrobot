@@ -777,3 +777,53 @@ def test_on_installation_revoked_cancels_watchdogs_and_clears_busy_state():
         assert plugin.is_busy(True, "10001") is False
 
     asyncio.run(main())
+
+
+def test_pace_reply_serializes_concurrent_replies_for_same_group(monkeypatch):
+    import components.event_listener.default as listener_mod
+
+    async def main():
+        plugin, listener, _ = await _make_env({
+            "group_min_gap_s": 0.05,
+            "group_hourly_cap": 10,
+            "humanize_enabled": True,
+        })
+        plugin.sync_config()
+        assert plugin.throttle.min_gap == 0.05
+        # 去掉 0.8s 打字延迟，只保留 0.05s 最小间隔；记录 wait_seconds/record 的先后顺序
+        monkeypatch.setattr(listener_mod, "send_delay", lambda *a, **k: 0)
+        seq = []
+        orig_wait = plugin.throttle.wait_seconds
+        orig_record = plugin.throttle.record
+
+        def wait(chat_id):
+            seq.append("wait")
+            return orig_wait(chat_id)
+
+        def record(chat_id):
+            seq.append("record")
+            return orig_record(chat_id)
+
+        plugin.throttle.wait_seconds = wait
+        plugin.throttle.record = record
+
+        class Ctx:
+            def prevent_default(self):
+                pass
+
+            def prevent_postorder(self):
+                pass
+
+        async def one():
+            ok = await listener._pace_reply(plugin, Ctx(), "你好", True, "10001")
+            assert ok is True
+
+        t1 = asyncio.create_task(one())
+        await asyncio.sleep(0)  # t1 拿到锁，wait 后进入 sleep
+        t2 = asyncio.create_task(one())
+        await asyncio.sleep(0)  # 若没锁，t2 会在 t1 record 前也 wait
+        await asyncio.gather(t1, t2)
+        # 有锁时第二句必须等第一句 record 之后才 wait（不会并发抢跑）
+        assert seq == ["wait", "record", "wait", "record"]
+
+    asyncio.run(main())

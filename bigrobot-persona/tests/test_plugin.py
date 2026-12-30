@@ -169,3 +169,43 @@ def test_edge_level_config_override_and_clamp():
 
     bad, _ = _make({"persona_edge_level": "oops", "persona_edge_overrides": "{bad json"})
     assert bad.edge_level == 1 and bad.edge_overrides == {}
+
+
+def test_gate_max_rounds_clamps_and_multi_round_until_clean():
+    plugin, _ = _make({"gate_max_rounds": 99})
+    assert plugin.gate_max_rounds == 3
+    plugin2, _ = _make({"gate_max_rounds": 0})
+    assert plugin2.gate_max_rounds == 1
+    plugin3, _ = _make({"gate_max_rounds": "bad"})
+    assert plugin3.gate_max_rounds == 1
+
+
+def test_gate_rewrites_multiple_rounds_until_issues_clear():
+    plugin, host = _make({"gate_mode": "rewrite", "gate_max_rounds": 3})
+    high = lambda code: {"code": code, "severity": "high", "detail": "x"}
+
+    def fake_audit(text, query="", skey=None, channel="qq_group"):
+        if text == "坏原文":
+            return [high("ai_self")], []
+        if text == "第一版":
+            return [high("model_leak")], []
+        return [], []
+
+    plugin.audit_reply = fake_audit
+    scores = {"坏原文": 0.1, "第一版": 0.5, "第二版": 0.9, "第三版": 0.95}
+    plugin._score_with_guard = lambda text, *a: scores.get(text, 0.0)
+    host.llm_replies = ["第一版", "第二版", "第三版"]
+    res = asyncio.run(plugin.gate_reply("坏原文", "在吗", "group_1"))
+    assert res["changed"] is True and res["text"] == "第二版" and res["action"] == "rewrite"
+    assert res["rounds"] == 2
+    assert len(host.llm_calls) == 2  # 第二轮清干净后提前停止，不再调第三轮
+    assert plugin.stats["rewritten"] == 1
+
+    # 第一轮就清干净：只跑 1 轮，不浪费调用
+    plugin4, host4 = _make({"gate_mode": "rewrite", "gate_max_rounds": 3})
+    plugin4.audit_reply = lambda text, *a, **k: (([high("ai_self")], []) if text == "坏原文" else ([], []))
+    plugin4._score_with_guard = lambda text, *a: 0.1 if text == "坏原文" else 0.8
+    host4.llm_replies = ["干净版", "不该被调用"]
+    res4 = asyncio.run(plugin4.gate_reply("坏原文", "在吗", "group_1"))
+    assert res4["text"] == "干净版" and res4["rounds"] == 1
+    assert len(host4.llm_calls) == 1
