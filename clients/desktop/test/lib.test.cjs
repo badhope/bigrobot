@@ -18,6 +18,8 @@ const {
   nextHealthDelay,
   describeProbeError,
   probeServer,
+  normalizeWindowState,
+  isSetupPageUrl,
 } = require('../lib.cjs');
 
 async function withServer(handler, fn) {
@@ -271,4 +273,28 @@ test('launchAtLogin persists across profile saves and is stripped from secrets',
   fs.writeFileSync(file, JSON.stringify({ launchAtLogin: 'yes', serverUrl: 'https://robot.example.com' }), 'utf8');
   assert.equal(loadConfig(file).launchAtLogin, false);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('normalizeWindowState clamps sizes and discards off-screen positions', () => {
+  const areas = [{ x: 0, y: 0, width: 1920, height: 1080 }];
+  const clamped = normalizeWindowState({ bounds: { x: 100, y: 80, width: 99999, height: 1 }, maximized: 1 }, areas);
+  assert.deepEqual(clamped, { bounds: { width: 3840, height: 680, x: 100, y: 80 }, maximized: true });
+  const offscreen = normalizeWindowState({ bounds: { x: 5000, y: -5000, width: 1200, height: 800 } }, areas);
+  assert.equal(offscreen.bounds.x, undefined);
+  assert.equal(offscreen.bounds.y, undefined);
+  const dirty = normalizeWindowState({ bounds: { width: Infinity, height: NaN, x: 'bad', y: 20 } }, areas);
+  assert.equal(dirty.bounds.width, 1360);
+  assert.equal(dirty.bounds.height, 880);
+  assert.equal(dirty.bounds.x, undefined);
+  assert.deepEqual(normalizeWindowState(null, areas), { bounds: { width: 1360, height: 880 }, maximized: false });
+});
+
+test('isSetupPageUrl requires an exact setup.html file URL', () => {
+  const expected = path.join('/app', 'setup.html');
+  assert.equal(isSetupPageUrl('file:///app/setup.html', expected, 'linux'), true);
+  assert.equal(isSetupPageUrl('file:///app/setup.html?offline=1', expected, 'linux'), true);
+  assert.equal(isSetupPageUrl('file:///tmp/evil/app/setup.html', expected, 'linux'), false);
+  assert.equal(isSetupPageUrl('https://example.com/setup.html', expected, 'linux'), false);
+  assert.equal(isSetupPageUrl('file:///C:/App/Setup.HTML', '/C:/App/setup.html', 'win32'), true);
+  assert.equal(isSetupPageUrl('file:///C:/App/Setup.HTML', '/C:/App/setup.html', 'linux'), false);
 });

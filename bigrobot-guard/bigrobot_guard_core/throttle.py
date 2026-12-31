@@ -66,10 +66,5 @@ class GroupThrottle:
     def record(self, chat_id: str) -> None:
         self._sent.setdefault(chat_id, []).append(self._now())
 
-    def sent_last_hour(self, chat_id: str) -> int:
-        """调试/状态命令用：最近一小时已发条数。"""
-        now = self._now()
-        return sum(1 for t in self._sent.get(chat_id, []) if now - t < 3600)
-
     def reset(self) -> None:
         self._sent.clear()

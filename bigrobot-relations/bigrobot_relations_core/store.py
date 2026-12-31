@@ -45,7 +45,6 @@ _BOT_NAME_RE = re.compile(r"(\[机器人\]|[（(]机器人[）)]|机器人\s*$|�
 
 _WS = re.compile(r"\s+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_SET_OK = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
 
 def is_blocked_text(text: str) -> bool:
@@ -765,7 +764,7 @@ class RelationsStore:
         norm_q = _norm_for_merge(q)
         hits: list[tuple[float, float, dict]] = []
 
-        def score_text(text: str, updated: float) -> float:
+        def score_text(text: str) -> float:
             low = str(text or "").lower()
             norm = _norm_for_merge(low)
             sc = 0.0
@@ -787,18 +786,18 @@ class RelationsStore:
             name = m.get("name") or f"群友{_tail(uid)}"
             updated = float(m.get("updated") or 0)
             for note in m.get("notes") or []:
-                sc = score_text(note, updated)
+                sc = score_text(note)
                 if sc > 0:
                     hits.append((sc, updated, {"kind": "note", "user_id": uid, "name": name, "text": note, "score": round(sc, 2)}))
             for alias in m.get("aliases") or []:
-                sc = score_text(alias, updated)
+                sc = score_text(alias)
                 if sc > 0:
                     hits.append((sc, updated, {"kind": "alias", "user_id": uid, "name": name, "text": alias, "score": round(sc, 2)}))
         g = self.groups.get(sid)
         if isinstance(g, dict):
             gname = g.get("name") or sid
             for note in g.get("notes") or []:
-                sc = score_text(note, 0)
+                sc = score_text(note)
                 if sc > 0:
                     hits.append((sc, 0, {"kind": "group_note", "user_id": "", "name": gname, "text": note, "score": round(sc, 2)}))
 

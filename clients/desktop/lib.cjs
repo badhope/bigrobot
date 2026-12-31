@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const { fileURLToPath } = require('node:url');
 
 const MAX_PROFILES = 8;
 const BASE_HEALTH_INTERVAL_MS = 60000;
@@ -283,6 +284,63 @@ function probeServer(base, timeoutMs = 5000) {
   });
 }
 
+/** 规范化窗口状态：只接受有限数值，尺寸取整并钳制；位置不与任何显示器工作区重叠时清空。 */
+function normalizeWindowState(raw, workAreas) {
+  const fallback = { bounds: { width: 1360, height: 880 }, maximized: false };
+  if (!raw || typeof raw !== 'object') return fallback;
+  const b = raw.bounds;
+  if (!b || typeof b !== 'object') return fallback;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+  const size = (v, lo, hi, def) => {
+    const n = num(v);
+    return Number.isFinite(n) ? Math.round(Math.max(lo, Math.min(n, hi))) : def;
+  };
+  const pos = (v) => (Number.isFinite(num(v)) ? Math.round(num(v)) : undefined);
+  const bounds = {
+    width: size(b.width, 1024, 3840, 1360),
+    height: size(b.height, 680, 2160, 880),
+    x: pos(b.x),
+    y: pos(b.y),
+  };
+  if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
+    const areas = Array.isArray(workAreas) ? workAreas : [];
+    const visible = areas.some((a) => {
+      if (!a || typeof a !== 'object') return false;
+      const ax = Number(a.x);
+      const ay = Number(a.y);
+      const aw = Number(a.width);
+      const ah = Number(a.height);
+      if (![ax, ay, aw, ah].every(Number.isFinite)) return false;
+      return (
+        bounds.x < ax + aw - 80 &&
+        bounds.x + bounds.width > ax + 80 &&
+        bounds.y < ay + ah - 80 &&
+        bounds.y + bounds.height > ay + 80
+      );
+    });
+    if (!visible) {
+      bounds.x = undefined;
+      bounds.y = undefined;
+    }
+  }
+  return { bounds, maximized: Boolean(raw.maximized) };
+}
+
+/** 是否为设置页：file: URL 解析后的绝对路径必须与设置页文件完全一致（Windows 忽略大小写）。 */
+function isSetupPageUrl(urlString, setupPagePath, platform = process.platform) {
+  try {
+    const u = new URL(urlString);
+    if (u.protocol !== 'file:') return false;
+    const actual = path.resolve(fileURLToPath(u));
+    const expected = path.resolve(setupPagePath);
+    return platform === 'win32'
+      ? actual.toLowerCase() === expected.toLowerCase()
+      : actual === expected;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   MAX_PROFILES,
   BASE_HEALTH_INTERVAL_MS,
@@ -300,4 +358,6 @@ module.exports = {
   nextHealthDelay,
   describeProbeError,
   probeServer,
+  normalizeWindowState,
+  isSetupPageUrl,
 };

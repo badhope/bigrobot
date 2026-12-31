@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const pkg = require('../package.json');
 
 const MOCK_PAGE = '<!doctype html><html><body style="background:#14171b;color:#f6f3ec;font-family:sans-serif;padding:40px"><h1>MOCK BIGROBOT CONSOLE</h1><p>login &amp; control panel loaded</p></body></html>';
 
@@ -36,7 +37,7 @@ const MOCK_PAGE = '<!doctype html><html><body style="background:#14171b;color:#f
     console.log('title:', await page.title());
     await page.waitForSelector('#url');
     console.log('version:', await page.textContent('#ver'));
-    if (!(await page.textContent('#ver')).includes('1.2.0')) throw new Error('version mismatch');
+    if (!(await page.textContent('#ver')).includes(pkg.version)) throw new Error('version mismatch');
     await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 5000 });
     await page.fill('#name', '测试环境');
 

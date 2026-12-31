@@ -20,7 +20,6 @@
     <string name="offline_detail_http">服务器返回 HTTP %1$d</string>
     <string name="offline_detail_error">页面加载失败：%1$s</string>
     <string name="offline_detail_ssl">HTTPS 证书校验失败</string>
-    <string name="offline_detail_renderer">页面渲染进程异常退出，已自动重建</string>
     <string name="retry">重新连接</string>
     <string name="change_server">修改服务器地址</string>
     <string name="external_missing">没有可打开该链接的应用</string>

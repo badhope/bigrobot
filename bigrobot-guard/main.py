@@ -146,9 +146,7 @@ class BigRobotGuardPlugin(BasePlugin):
                 task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._busy_until.clear()
-        self._busy_seq.clear()
-        self._pending_names.clear()
+        self.reset_busy()
 
     # ------------------------------------------------------------------ config
 
@@ -338,8 +336,7 @@ class BigRobotGuardPlugin(BasePlugin):
 
     def reset_busy(self) -> None:
         self._busy_until.clear()
-        for key in list(self._busy_seq):
-            self._busy_seq[key] += 1
+        self._busy_seq.clear()
         self._pending_names.clear()
 
     def note_pending_mention(self, is_group: bool, chat_id: str, name: str) -> None:

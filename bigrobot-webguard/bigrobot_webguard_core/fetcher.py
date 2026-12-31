@@ -6,11 +6,8 @@
 """
 from __future__ import annotations
 
-import html as _html
-import io
 import ipaddress
 import os
-import re
 import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Optional
@@ -18,7 +15,6 @@ from urllib.parse import urlencode, urljoin, urlparse
 
 import httpx
 from defusedxml import ElementTree as DefusedET
-from lxml import html as lxml_html
 
 from . import url_guard
 from .url_guard import MAX_BYTES, MAX_REDIRECTS, UnsafeUrl
@@ -74,184 +70,14 @@ def _clamp_chars(value) -> int:
     return max(MIN_CHARS, min(MAX_CHARS, n))
 
 
-def _html_to_text(raw: str) -> str:
-    """HTML 片段 → 纯文本（用 lxml 解析，避免正则清洗在畸形 HTML 上丢正文）。"""
-    if not raw:
-        return ""
-    try:
-        doc = lxml_html.fromstring(raw)
-        for bad in doc.xpath("//script|//style|//noscript|//svg|//template"):
-            bad.drop_tree()
-        text = " ".join(t.strip() for t in doc.itertext() if t and t.strip())
-    except Exception:
-        text = _html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
-    text = re.sub(r"[ \t\xa0\r]+", " ", text)
-    text = re.sub(r" *\n *", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
-
-
-_DOC_SUFFIXES = (".pdf", ".docx", ".doc", ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".xml", ".log", ".yaml", ".yml")
-
-
-def _doc_kind(content_type: str = "", url: str = "") -> str:
-    """识别可解析的文档类型：pdf / docx / doc(旧版不支持) / text。"""
-    ct = (content_type or "").lower()
-    path = urlparse(url or "").path.lower()
-    if "pdf" in ct or path.endswith(".pdf"):
-        return "pdf"
-    if "wordprocessingml" in ct or path.endswith(".docx"):
-        return "docx"
-    if "msword" in ct or path.endswith(".doc"):
-        return "doc"
-    if any(path.endswith(suf) for suf in _DOC_SUFFIXES if suf not in (".pdf", ".docx", ".doc")):
-        return "text"
-    return ""
-
-
-def extract_document_text(raw: bytes, content_type: str = "", url: str = "") -> tuple[str, str]:
-    """从 PDF / DOCX / 纯文本里抽正文；返回 (text, title)。失败抛 ValueError。"""
-    kind = _doc_kind(content_type, url)
-    if not kind:
-        if raw.startswith(b"%PDF-"):
-            kind = "pdf"
-        elif raw[:4] == b"PK\x03\x04" and "word" in (content_type or "").lower():
-            kind = "docx"
-    if kind == "pdf":
-        try:
-            from pypdf import PdfReader  # type: ignore
-        except Exception as exc:
-            raise ValueError("服务器缺少 PDF 解析库") from exc
-        try:
-            reader = PdfReader(io.BytesIO(raw))
-        except Exception as exc:
-            raise ValueError(f"PDF 打不开（{type(exc).__name__}）") from exc
-        pages = list(reader.pages)[:40]
-        parts = []
-        for page in pages:
-            try:
-                text = page.extract_text() or ""
-            except Exception:
-                text = ""
-            if text.strip():
-                parts.append(text.strip())
-        title = ""
-        try:
-            title = str((reader.metadata or {}).get("/Title") or "")[:200]
-        except Exception:
-            pass
-        return "\n".join(parts).strip(), title
-    if kind == "docx":
-        try:
-            from docx import Document  # type: ignore
-        except Exception as exc:
-            raise ValueError("服务器缺少 Word 解析库") from exc
-        try:
-            doc = Document(io.BytesIO(raw))
-        except Exception as exc:
-            raise ValueError(f"Word 文档打不开（{type(exc).__name__}）") from exc
-        parts = _docx_to_markdown(doc)
-        title = ""
-        try:
-            title = str(doc.core_properties.title or "")[:200]
-        except Exception:
-            pass
-        if not title and parts:
-            title = parts[0][:80]
-        return "\n".join(parts).strip(), title
-    if kind == "doc":
-        raise ValueError("旧版 .doc 暂不支持，请另存为 docx 或 pdf")
-    decoded = _decode(raw, content_type)
-    if "html" in (content_type or "").lower() or "<html" in decoded[:3000].lower() or "<title" in decoded[:3000].lower():
-        return extract_main_text(decoded, markdown=True), extract_title(decoded)
-    return decoded.strip(), ""
-
-
-def extract_main_text(raw: str, *, markdown: bool = False) -> str:
-    """HTML → 正文。优先 trafilatura（生态正文抽取器），失败时退回 lxml 文本清洗。
-
-    markdown=True 时保留标题/列表/表格等结构（MarkItDown 式 Markdown 输出思路，
-    直接复用 trafilatura 的 markdown 输出，不引入额外重依赖）。
-    """
-    if not raw:
-        return ""
-    if "<" in raw:  # 纯 JSON / 纯文本不必过正文抽取
-        try:
-            import trafilatura  # type: ignore
-
-            out = trafilatura.extract(
-                raw,
-                include_comments=False,
-                include_tables=True,
-                include_links=markdown,
-                include_formatting=markdown,
-                output_format="markdown" if markdown else "txt",
-                favor_precision=True,
-                deduplicate=True,
-            )
-            if out and out.strip():
-                return out.strip()
-        except Exception:  # 解析失败不能阻断读取（HTML 畸形很常见）
-            pass
-    return _html_to_text(raw)
-
-
-def _md_cell(text: str) -> str:
-    return re.sub(r"\s+", " ", str(text or "")).replace("|", "\\|").strip()
-
-
-def _docx_to_markdown(doc) -> list[str]:
-    """Word → Markdown：保留标题层级、列表与表格（表格输出 Markdown 管道表）。"""
-    parts: list[str] = []
-    for para in doc.paragraphs:
-        text = (para.text or "").strip()
-        if not text:
-            continue
-        style = ""
-        try:
-            style = str(para.style.name or "") if para.style is not None else ""
-        except Exception:
-            style = ""
-        low = style.lower()
-        if low.startswith("heading"):
-            m = re.search(r"(\d+)", style)
-            level = max(1, min(6, int(m.group(1)) if m else 1))
-            parts.append("#" * level + " " + text)
-        elif "list bullet" in low:
-            parts.append("- " + text)
-        elif "list number" in low:
-            parts.append("1. " + text)
-        else:
-            parts.append(text)
-    for table in doc.tables:
-        rows: list[list[str]] = []
-        for row in table.rows:
-            cells = [_md_cell(c.text) for c in row.cells]
-            if any(cells):
-                rows.append(cells)
-        if not rows:
-            continue
-        width = max(len(r) for r in rows)
-        rows = [r + [""] * (width - len(r)) for r in rows]
-        lines = ["| " + " | ".join(rows[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
-        lines.extend("| " + " | ".join(r) + " |" for r in rows[1:])
-        parts.append("\n".join(lines))
-    return parts
-
-def extract_title(raw: str) -> str:
-    if not raw:
-        return ""
-    try:
-        doc = lxml_html.fromstring(raw)
-        nodes = doc.xpath("//title")
-        title = nodes[0].text_content() if nodes else ""
-    except Exception:
-        return ""
-    return re.sub(r"\s+", " ", title).strip()[:200]
-
-def _charset_of(content_type: str) -> str:
-    m = re.search(r"charset=([\w\-]+)", (content_type or "").lower())
-    return m.group(1) if m else ""
+from .extractors import (
+    _decode,
+    _doc_kind,
+    _html_to_text,
+    extract_document_text,
+    extract_main_text,
+    extract_title,
+)
 
 
 def _verify_option() -> str | bool:
@@ -265,19 +91,6 @@ def _verify_option() -> str | bool:
     return True
 
 
-def _decode(raw: bytes, content_type: str) -> str:
-    candidates = []
-    cs = _charset_of(content_type)
-    if cs:
-        candidates.append(cs)
-    # 常见中文站声明错误时的兜底：先用 utf-8，失败再试 gb18030
-    candidates += ["utf-8", "gb18030"]
-    for enc in candidates:
-        try:
-            return raw.decode(enc)
-        except (LookupError, UnicodeDecodeError):
-            continue
-    return raw.decode("utf-8", errors="replace")
 
 
 def _order_ips(ips: list[str]) -> list[str]:

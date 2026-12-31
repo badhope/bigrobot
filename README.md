@@ -61,7 +61,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## 壳客户端
 
-`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.1）：
+`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.2）：
 
 - **桌面端（`clients/desktop/`）**：Electron 单文件便携版，支持命名环境档案与配置导入导出、`/healthz` 连接诊断、离线恢复页、系统托盘、后台健康监控指数退避与通知、启动静默到托盘、下载通知、窗口状态保存与便携 exe 打包。
 - **Android 端（`clients/android/`）**：零依赖原生 WebView 壳，支持最近地址、文件上传选择器、JS 原生对话框、DownloadManager 与 `blob:` 导出下载、网络恢复自动重连、渲染进程崩溃重建、⋮ 分享/复制/关于菜单、自适应图标与自签名 APK 构建。
@@ -103,13 +103,14 @@ README.en.md           English README
 
 最近一次本地验证（2026-12-31）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 476 项通过（persona 86 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 88 / tools 15）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 481 项通过（persona 89 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 90 / tools 15）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
 - 控制台主题模板与桌面连接页：Headless Chromium 截图自查通过（亮/暗主题、桌面设置页 1280×982 无溢出）。
-- 桌面端：`node --test clients/desktop/test/lib.test.cjs` 12 项通过，`node --check main.cjs / lib.cjs` 通过。
+- 桌面端：`cd clients/desktop && node --test test/*.test.cjs` 15 项通过（lib 14 + 版本一致性 1），`node --check main.cjs / lib.cjs / preload.cjs` 通过。
 - Android：`ShellUtilsTest` 50 项 JVM 断言通过（ECJ 编译）；当前环境无 Android SDK，APK 未构建。
 
 ## 更新记录
 
+- **2026-12-31**：第 16 轮清理、去旧与模块化：修复客户端残留旧版本号（桌面 preload/设置页兜底、Android `MainActivity` User-Agent、`electron-smoke` 断言）并改为单一来源，新增版本一致性单测；删除 persona/guard/relations 未引用死代码与 actions/emotes 无效 `force` 参数；抽出 persona `media.py`、webguard `extractors.py`、桌面 `lib.cjs` 窗口/设置页纯函数；清理 Android 未用字符串与颜色资源；全量插件测试 476 → **481 passed**，桌面 12 → **15 passed**，Android `ShellUtilsTest` 50 checks；客户端 1.2.2（Android 122）；重新截图自查。
 - **2026-12-31**：第 15 轮全项目深度审计：桌面端与 Android 客户端探测/同源/状态校验加固；5 个插件对持久化状态、导入导出与畸形配置全量清洗（actions 导出浅拷贝污染审计链、guard/relations/emotes 脏状态崩溃、persona 非有限数值等）；全量插件测试 467 → **476 passed**，桌面 10 → **12 passed**，Android `ShellUtilsTest` 31 → **50 checks passed**；客户端版本 1.2.1（Android 121）；重新无头截图自查。
 - **2026-12-31**：收尾加固：webguard 多 IP 重试共享连接超时总预算并按剩余 IP 均分、搜索结果兼容 Atom `<feed>`（测试 85 → 88）；tools 天气/时间/单位输入校验收紧并补齐 4 个工具组件/命令/清单测试（8 → 15）；actions `import_state` 清洗畸形审批记录（75 → 76）；全量 456 → **467 passed**。
 - **2026-12-31**：webguard `search_web` 接入 DNS 固定连接防 rebinding（Host/SNI 保留、多 IP 重试、逐跳重解析、非 RSS 与危险协议过滤）并补齐 4 项搜索测试；relations OneBot HTTP 地址解析支持 IPv6 方括号并跳过非法主机/越界端口（测试 451 → **456 passed**）。

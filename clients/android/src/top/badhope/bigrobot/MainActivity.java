@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -84,7 +85,6 @@ public class MainActivity extends Activity {
     private static final String PREFS = "bigrobot_console";
     private static final String KEY_SERVER = "server_url";
     private static final String KEY_RECENT = "recent_servers";
-    private static final String VERSION = "1.2.0";
     private static final int MAX_RECENT = 5;
     private static final int REQUEST_FILE_CHOOSER = 1001;
     private static final int REQUEST_WRITE_PERMISSION = 1002;
@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
     private ProgressBar loadProgress;
 
     private String serverUrl = "";
+    private String appVersion = "";
     private String pendingDownloadUrl = "";
     private String pendingDownloadUserAgent = "";
     private String pendingDownloadFilename = "";
@@ -124,6 +125,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         serverUrl = ShellUtils.normalizeUrl(prefs.getString(KEY_SERVER, ""));
+        appVersion = resolveAppVersion();
 
         Window window = getWindow();
         window.setStatusBarColor(Color.parseColor("#14171B"));
@@ -166,7 +168,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BigRobotAndroid/" + VERSION);
+        s.setUserAgentString(s.getUserAgentString() + " BigRobotAndroid/" + appVersion);
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -694,9 +696,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 版本号只从 AndroidManifest 读取，避免与构建脚本/包名多处手写漂移。 */
+    private String resolveAppVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName == null ? "" : info.versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void showAbout() {
         String server = serverUrl.isEmpty() ? getString(R.string.about_server_none) : getString(R.string.about_server, serverUrl);
-        String message = getString(R.string.about_version, VERSION) + "\n"
+        String message = getString(R.string.about_version, appVersion) + "\n"
                 + getString(R.string.about_body) + "\n\n" + server;
         new AlertDialog.Builder(this)
                 .setTitle(R.string.about_title)

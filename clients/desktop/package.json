@@ -1,7 +1,7 @@
 {
   "name": "bigrobot-console-desktop",
   "productName": "BigRobot Console",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "BigRobot 控制台 Windows 桌面客户端",
   "main": "main.cjs",
   "private": true,

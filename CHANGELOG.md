@@ -4,6 +4,27 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 16 轮：旧内容清理、死代码移除与模块化（单一版本来源 / 拆分纯逻辑模块）
+
+- **修复上一轮版本升级遗漏的旧版本号（客户端 1.2.1 → 1.2.2，Android 121 → 122）**：
+  - 桌面 `preload.cjs` 不再手写 `'1.2.0'` 兜底：优先读主进程注入的 `BIGROBOT_APP_VERSION`，独立调试时从 `package.json` 读取；`setup.html` 去掉 `'1.2.0'` 兜底；`electron-smoke.cjs` 改为读取 `package.json` 期望版本。
+  - Android `MainActivity` 删除 `VERSION = "1.2.0"` 字面量，改为 `resolveAppVersion()` 从 `PackageManager` 读取 `AndroidManifest` 的 `versionName`，User-Agent 与「关于」页同步正确。
+  - 新增 `clients/desktop/test/version-sync.test.cjs`：强制桌面 `package.json`、AndroidManifest/build_apk、README 中的版本与 `versionCode` 一致，并禁止 preload/设置页/smoke/MainActivity 再写死版本号。
+- **清理未引用死代码与假接口**：
+  - persona：删除 `quality.py` 中未用的 `grounded_in`/`is_kb_dodge`/`summarize`/`_bigrams`/旧 `_KB_DODGE_RE` 与旧 `REGEN_CODES` 码（`kb_dodge`/`web_ungrounded`），删除 `personas.match_persona`。
+  - guard：`on_installation_revoked` 改为复用 `reset_busy()`（统一清空忙碌表/序号/待发提示），删除未用的 `GroupThrottle.sent_last_hour()`。
+  - relations：删除未用 `_SET_OK` 常量，移除 `score_text` 未用 `updated` 参数。
+  - actions / emotes：删除 `persist()` 从未生效的 `force` 参数（此前无条件落盘），调用方统一无参调用，消除假接口与扩展 lint 噪音。
+  - Android：删除未用的 `offline_detail_renderer` 字符串与 `card`/`teal` 颜色资源。
+- **模块化**：
+  - 新增 `bigrobot-persona/bigrobot_persona_core/media.py`：`current_user_elements()` / `collect_images()` 从主类抽出（纯逻辑、无插件依赖）；`main.py` 仅保留委托；新增 3 项模块单测（去重/引用转发/大小与深度限制/内容归一化）。
+  - 新增 `bigrobot-webguard/bigrobot_webguard_core/extractors.py`：HTML/PDF/DOCX/纯文本正文与编码提取从 `fetcher.py` 拆出，`fetcher.py` 保留同名导入兼容并只负责网络抓取与搜索；新增 2 项 extractors 单测。
+  - 新增 `normalizeWindowState()` 与 `isSetupPageUrl()` 到桌面 `lib.cjs`，`main.cjs` 的窗口状态读取与设置页判定改调纯函数；`lib.test.cjs` 新增 2 项测试（钳制/离屏/脏值、路径精确匹配与 Windows 大小写）。
+- **版本、文档与验证**：
+  - 插件版本：persona **0.1.8** / guard **0.0.21** / actions **0.0.16** / emotes **0.0.13** / relations **0.0.13** / webguard **0.0.10** / tools **0.0.5**；桌面与 Android **1.2.2**（Android `versionCode 122`）。各 manifest、README、根中英文 README、`clients/README.md` 同步。
+  - 验证：7 插件 `pytest` **481 passed**（persona 89 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 90 / tools 15）；`ruff` F/E9/B 全过；`compileall` 全过；`lbp build` 7 个包全部成功；桌面 `node --test test/*.test.cjs` **15 passed**；Android `ShellUtilsTest` **50 checks passed**；重新无头截图并逐张查看，`docs/screenshots/client-setup.png` 更新为 v1.2.2。
+- **遗留边界（沿用）**：Android `addJavascriptInterface` 仍无法按 iframe 来源区分（仅校验顶级页面同源）；环境缺 Android SDK 未构建 APK；`electron-smoke.cjs` 需 Playwright + 打包产物未运行；截图桩不替代 Electron IPC。
+
 ### 第 15 轮：全项目深度审计（客户端探测与同源 / 持久化状态清洗 / 畸形输入容错）
 
 - **桌面客户端 1.2.0 → 1.2.1**：

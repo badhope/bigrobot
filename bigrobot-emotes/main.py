@@ -118,7 +118,7 @@ class BigRobotEmotesPlugin(BasePlugin):
                 if isinstance(stats.get(k), int):
                     self.stats[k] = stats[k]
 
-    async def persist(self, *, force: bool = False) -> None:
+    async def persist(self) -> None:
         payload = {"library": self.library.export(), "stats": self.stats}
         try:
             await self.set_plugin_storage(

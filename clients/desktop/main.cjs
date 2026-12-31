@@ -16,7 +16,6 @@ const {
 } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { fileURLToPath } = require('node:url');
 const {
   normalizeServerUrl,
   consoleUrl,
@@ -28,6 +27,8 @@ const {
   parseImportedConfig,
   nextHealthDelay,
   probeServer,
+  normalizeWindowState,
+  isSetupPageUrl,
 } = require('./lib.cjs');
 
 const APP_NAME = 'BigRobot Console';
@@ -84,36 +85,8 @@ function readWindowState() {
   const fallback = { bounds: { width: 1360, height: 880 }, maximized: false };
   try {
     const raw = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
-    const b = raw && raw.bounds;
-    if (!b || typeof b !== 'object') return fallback;
-    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
-    const size = (v, lo, hi, def) => {
-      const n = num(v);
-      return Number.isFinite(n) ? Math.round(Math.max(lo, Math.min(n, hi))) : def;
-    };
-    const pos = (v) => (Number.isFinite(num(v)) ? Math.round(num(v)) : undefined);
-    const bounds = {
-      width: size(b.width, 1024, 3840, 1360),
-      height: size(b.height, 680, 2160, 880),
-      x: pos(b.x),
-      y: pos(b.y),
-    };
-    if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
-      const visible = screen.getAllDisplays().some((d) => {
-        const a = d.workArea;
-        return (
-          bounds.x < a.x + a.width - 80 &&
-          bounds.x + bounds.width > a.x + 80 &&
-          bounds.y < a.y + a.height - 80 &&
-          bounds.y + bounds.height > a.y + 80
-        );
-      });
-      if (!visible) {
-        bounds.x = undefined;
-        bounds.y = undefined;
-      }
-    }
-    return { bounds, maximized: Boolean(raw.maximized) };
+    const workAreas = screen.getAllDisplays().map((d) => d.workArea);
+    return normalizeWindowState(raw, workAreas);
   } catch {
     return fallback;
   }
@@ -163,17 +136,7 @@ function showWindow() {
 }
 
 function isSetupPage(urlString) {
-  try {
-    const u = new URL(urlString);
-    if (u.protocol !== 'file:') return false;
-    const actual = path.resolve(fileURLToPath(u));
-    const expected = path.resolve(SETUP_PAGE);
-    return process.platform === 'win32'
-      ? actual.toLowerCase() === expected.toLowerCase()
-      : actual === expected;
-  } catch {
-    return false;
-  }
+  return isSetupPageUrl(urlString, SETUP_PAGE);
 }
 
 function isOfflineSetupOpen() {

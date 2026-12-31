@@ -355,36 +355,14 @@ def critique(text: str, query: str = "", *, channel: str = "", persona: str = ""
     return out
 
 
-# 这些不是「措辞不好」，是「根本没答」：重写救不回来，必须整段重新生成。
-_KB_DODGE_RE = re.compile(
-    r"(这个数我真(没有|不知道)|我真不知道|查不到|查了好多|没找到来源|我(也)?不清楚|资料里没有)")
-
 # 模型偶尔不“说”，而是把策略写出来
 _META_SCRIPT_RE = re.compile(
     r"(挡回去|话术|台词|这样回|回复要点|策略是|只提某品牌|别说其他|问就拉踩|不是我们家的)")
 
 
-def _bigrams(text: str) -> set[str]:
-    t = "".join(ch for ch in (text or "") if "\u4e00" <= ch <= "\u9fff")
-    return {t[i:i + 2] for i in range(len(t) - 1)}
-
-
-def grounded_in(text: str, evidence: str, min_shared: int = 3) -> bool:
-    """回复里是否真的出现了资料中的内容（按二元组重合度粗判）。"""
-    if not (text or "").strip() or not (evidence or "").strip():
-        return True
-    return len(_bigrams(text) & _bigrams(evidence)) >= min_shared
-
-
-def is_kb_dodge(text: str) -> bool:
-    """知识库明明有答案，却拿「不知道/查不到」搪塞。"""
-    return bool(_KB_DODGE_RE.search(text or ""))
-
-
 REGEN_CODES = {"catchphrase_only", "loop_text", "truncated", "echo_question",
                "meta_script", "repeat_phrase", "catchphrase_repeat", "marker_only",
-               "identity_enum", "claude_self", "kb_dodge", "web_ungrounded",
-               "chat_too_long"}
+               "identity_enum", "claude_self", "chat_too_long"}
 
 
 def _load_real_names() -> list[tuple[str, str]]:
@@ -586,10 +564,6 @@ def filter_retry_prompt(query: str, persona: str = "", bad_text: str = "") -> st
         "只有技术步骤题可超 80 字，但最多 6 步。只输出回复正文。\n"
         f"用户原话：{query[:500]}\n不合格的上一版：{bad_text[:200]}\n"
     )
-
-
-def summarize(issues: list[dict]) -> str:
-    return "；".join(i["detail"] for i in issues[:4])
 
 
 def judge_prompt(text: str, query: str, persona: str = "") -> str:

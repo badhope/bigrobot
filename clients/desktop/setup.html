@@ -227,7 +227,7 @@
       testBtn.disabled = saveBtn.disabled = true;
       return;
     }
-    const ver = api.appVersion || '1.2.0';
+    const ver = api.appVersion || '—';
     $('ver').textContent = 'v' + ver;
     $('posterVer').textContent = '桌面端 v' + ver;
     if (offline) {
@@ -302,7 +302,7 @@
   async function copyDiagnostics() {
     if (!api) return;
     const lines = [
-      'BigRobot Console v' + (api.appVersion || '1.2.0'),
+      'BigRobot Console v' + (api.appVersion || '—'),
       '环境名称: ' + (nameInput.value.trim() || '未命名'),
       '目标地址: ' + urlInput.value.trim(),
       '健康检查: ' + (lastDiag ? lastDiag.health : '未测试'),

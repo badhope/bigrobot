@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="bg">#F2F0EA</color>
-    <color name="card">#FBFAF7</color>
     <color name="ink">#14171B</color>
     <color name="ink_soft">#3D3A34</color>
     <color name="muted">#736F66</color>
     <color name="line">#DED8CC</color>
     <color name="orange">#EE5A2A</color>
-    <color name="teal">#2A8F7A</color>
 </resources>

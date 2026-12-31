@@ -126,7 +126,7 @@ class BigRobotActionsPlugin(BasePlugin):
     # ------------------------------------------------------------------ storage
 
     async def _save_state(self) -> None:
-        await self.persist(force=True)
+        await self.persist()
 
     async def load_state(self) -> None:
         try:
@@ -208,7 +208,7 @@ class BigRobotActionsPlugin(BasePlugin):
     def format_card_sync(self, res: dict | None = None) -> str:
         return format_sync_result(res if res is not None else self._card_sync_state)
 
-    async def persist(self, *, force: bool = False) -> None:
+    async def persist(self) -> None:
         payload = self.service.export_state()
         try:
             await self.set_plugin_storage(

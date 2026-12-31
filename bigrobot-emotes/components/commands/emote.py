@@ -67,7 +67,7 @@ class Emote(Command):
             await self.plugin.ensure_ready()
             text = self.plugin.add_from_command(args[0], " ".join(args[1:]))
             if text.startswith("已添加"):
-                await self.plugin.persist(force=True)
+                await self.plugin.persist()
             yield CommandReturn(text=text)
 
         @self.subcommand(name="del", help="按序号删除一条收藏（序号见 /emote list）", usage="emote del <序号>", aliases=["delete", "rm"])
@@ -89,7 +89,7 @@ class Emote(Command):
             if removed is None:
                 yield CommandReturn(text=f"没有第 {idx} 条（当前共 {len(self.plugin.library.items)} 条）。")
                 return
-            await self.plugin.persist(force=True)
+            await self.plugin.persist()
             yield CommandReturn(text=f"已删除第 {idx} 条：{self.plugin.library.label(removed)}")
 
         @self.subcommand(name="test", help="试一下某个关键词会挑到哪张图（不真的发送）", usage="emote test <关键词>", aliases=["t"])

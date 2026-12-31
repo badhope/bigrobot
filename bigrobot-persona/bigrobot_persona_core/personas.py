@@ -131,14 +131,3 @@ def list_public(*, with_persona: bool = True) -> dict:
         "presets": [p.as_dict(with_persona=with_persona) for p in items_],
         "default_id": default().id,
     }
-
-
-def match_persona(text: str) -> PersonaPreset | None:
-    """按完整提示词反查预设。"""
-    t = (text or "").strip()
-    if not t:
-        return None
-    for p in PRESETS:
-        if p.persona.strip() == t:
-            return p
-    return None
