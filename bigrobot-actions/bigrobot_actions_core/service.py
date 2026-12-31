@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -433,7 +434,36 @@ class ActionService:
             return
         approvals = data.get("approvals")
         if isinstance(approvals, dict):
-            self.approvals = {
-                str(k): dict(v) for k, v in approvals.items() if isinstance(v, dict)
-            }
+            cleaned: dict[str, dict] = {}
+            for key, raw in approvals.items():
+                if not isinstance(raw, dict):
+                    continue
+                ap_id = str(raw.get("id") or key or "").strip()
+                action = str(raw.get("action") or "").strip()
+                if not ap_id or not action:
+                    continue
+                ap = dict(raw)
+                ap["id"] = ap_id
+                ap["action"] = action
+                status = str(ap.get("status") or "pending").strip()
+                if status not in ("pending", "executing", "executed", "failed", "denied", "expired"):
+                    status = "failed"
+                    if not ap.get("error"):
+                        ap["error"] = "导入的审批状态非法，已标记为失败"
+                ap["status"] = status
+                params = ap.get("params")
+                ap["params"] = dict(params) if isinstance(params, dict) else {}
+                dropped = ap.get("dropped")
+                ap["dropped"] = list(dropped) if isinstance(dropped, list) else []
+                risk = ap.get("risk")
+                if isinstance(risk, bool) or risk not in (0, 1, 2):
+                    ap["risk"] = 2
+                try:
+                    expires_at = float(ap.get("expires_at") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    expires_at = 0.0
+                ap["expires_at"] = expires_at if math.isfinite(expires_at) else 0.0
+                cleaned[ap_id] = ap
+            self.approvals = cleaned
+            self._prune_approvals()
         self.audit = AuditChain.from_state(data.get("audit"), max_entries=self.audit.max_entries)

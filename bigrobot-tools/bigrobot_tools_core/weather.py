@@ -1,6 +1,7 @@
 """实时天气查询：Open-Meteo（免 Key），中文城市名自动地理编码。"""
 from __future__ import annotations
 
+import math
 import os
 from datetime import date
 
@@ -37,9 +38,44 @@ def _verify_option():
 
 def _weekday(date_str: str) -> str:
     try:
-        return _WEEKDAYS[date.fromisoformat(date_str).weekday()]
+        return _WEEKDAYS[date.fromisoformat(str(date_str)).weekday()]
     except Exception:
         return ""
+
+
+def _coord(value, lo: float, hi: float):
+    """把经纬度/数值转成有限 float 并限制范围；非法值返回 None。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(num) or not lo <= num <= hi:
+        return None
+    return num
+
+
+def _clamp_days(days) -> int:
+    if isinstance(days, bool):
+        return 1
+    try:
+        n = int(float(days))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return max(1, min(3, n))
+
+
+def _timeout_value(timeout_s) -> float:
+    if isinstance(timeout_s, bool) or timeout_s in (None, ""):
+        return 12.0
+    try:
+        num = float(timeout_s)
+    except (TypeError, ValueError, OverflowError):
+        return 12.0
+    if not math.isfinite(num):
+        return 12.0
+    return max(3.0, min(num, 30.0))
 
 
 async def _geocode(client: httpx.AsyncClient, city: str) -> dict | None:
@@ -51,29 +87,40 @@ async def _geocode(client: httpx.AsyncClient, city: str) -> dict | None:
             resp = await client.get(_GEO_URL, params={"name": name, "count": 1, "language": "zh", "format": "json"})
             if resp.status_code >= 400:
                 continue
-            results = (resp.json() or {}).get("results") or []
-            if results:
-                return results[0]
+            payload = resp.json()
+            if not isinstance(payload, dict):
+                continue
+            results = payload.get("results")
+            if not isinstance(results, list):
+                continue
+            for item in results[:3]:
+                if not isinstance(item, dict):
+                    continue
+                lat = _coord(item.get("latitude"), -90.0, 90.0)
+                lon = _coord(item.get("longitude"), -180.0, 180.0)
+                if lat is None or lon is None:
+                    continue
+                place = dict(item)
+                place["latitude"], place["longitude"] = lat, lon
+                return place
         except Exception:
             continue
     return None
 
 
 async def fetch_weather(city: str, days: int = 1, timeout_s: float = 12.0, transport=None) -> dict:
-    name = (city or "").strip()
+    name = str(city or "").strip()[:80]
     if not name:
         return {"ok": False, "error": "缺城市名，比如 杭州、广州、北京"}
-    try:
-        n_days = max(1, min(3, int(days)))
-    except (TypeError, ValueError):
-        n_days = 1
-    timeout = httpx.Timeout(max(3.0, min(float(timeout_s or 12.0), 30.0)))
+    n_days = _clamp_days(days)
+    timeout = httpx.Timeout(_timeout_value(timeout_s))
     try:
         async with httpx.AsyncClient(timeout=timeout, verify=_verify_option(), follow_redirects=True, transport=transport) as client:
             place = await _geocode(client, name)
             if not place:
                 return {"ok": False, "error": f"没找到「{name}」这个城市，换个更完整的名字试试（比如 杭州市）"}
-            lat, lon = place.get("latitude"), place.get("longitude")
+            lat = _coord(place.get("latitude"), -90.0, 90.0)
+            lon = _coord(place.get("longitude"), -180.0, 180.0)
             if lat is None or lon is None:
                 return {"ok": False, "error": "城市定位失败"}
             resp = await client.get(_FORECAST_URL, params={
@@ -84,7 +131,9 @@ async def fetch_weather(city: str, days: int = 1, timeout_s: float = 12.0, trans
             })
             if resp.status_code >= 400:
                 return {"ok": False, "error": f"天气服务返回 HTTP {resp.status_code}"}
-            data = resp.json() or {}
+            data = resp.json()
+            if not isinstance(data, dict):
+                return {"ok": False, "error": "天气服务返回格式异常"}
     except httpx.TimeoutException:
         return {"ok": False, "error": "天气查询超时"}
     except httpx.HTTPError:
@@ -92,28 +141,29 @@ async def fetch_weather(city: str, days: int = 1, timeout_s: float = 12.0, trans
     except Exception:
         return {"ok": False, "error": "天气查询出错"}
 
-    cur = data.get("current") or {}
-    daily = data.get("daily") or {}
-    dates = daily.get("time") or []
-    codes = daily.get("weather_code") or []
-    highs = daily.get("temperature_2m_max") or []
-    lows = daily.get("temperature_2m_min") or []
-    rains = daily.get("precipitation_probability_max") or []
+    cur = data.get("current") if isinstance(data.get("current"), dict) else {}
+    daily = data.get("daily") if isinstance(data.get("daily"), dict) else {}
+    dates = daily.get("time") if isinstance(daily.get("time"), list) else []
+    codes = daily.get("weather_code") if isinstance(daily.get("weather_code"), list) else []
+    highs = daily.get("temperature_2m_max") if isinstance(daily.get("temperature_2m_max"), list) else []
+    lows = daily.get("temperature_2m_min") if isinstance(daily.get("temperature_2m_min"), list) else []
+    rains = daily.get("precipitation_probability_max") if isinstance(daily.get("precipitation_probability_max"), list) else []
     out_days = []
     for i, d in enumerate(dates[:n_days]):
         out_days.append({
-            "date": d,
+            "date": str(d),
             "weekday": _weekday(d),
             "weather": weather_label(codes[i] if i < len(codes) else None),
             "max_c": highs[i] if i < len(highs) else None,
             "min_c": lows[i] if i < len(lows) else None,
             "precip_prob": rains[i] if i < len(rains) else None,
         })
+    region = " ".join(str(x) for x in (place.get("admin1"), place.get("country")) if x)
     return {
         "ok": True,
-        "city": place.get("name") or name,
-        "region": " ".join(x for x in (place.get("admin1"), place.get("country")) if x),
-        "timezone": data.get("timezone") or "",
+        "city": str(place.get("name") or name),
+        "region": region,
+        "timezone": str(data.get("timezone") or ""),
         "current": {
             "time": cur.get("time") or "",
             "weather": weather_label(cur.get("weather_code")),

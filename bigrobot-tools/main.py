@@ -55,7 +55,7 @@ class BigRobotToolsPlugin(BasePlugin):
 
     async def run_time(self, timezone: str = "") -> str:
         await self.ensure_ready()
-        tz = str(timezone or self.default_timezone)
+        tz = str(timezone or "").strip() or self.default_timezone
         return self._json(current_time(tz))
 
     async def run_calc(self, expression: str) -> str:

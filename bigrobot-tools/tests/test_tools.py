@@ -106,3 +106,82 @@ def test_manifest_config_defaults_match_code():
         "default_timezone": cfg.default_timezone,
         "timeout_s": cfg.timeout_s,
     }
+
+
+def test_time_and_units_reject_edge_values():
+    assert current_time("   ")["ok"] is True
+    assert not current_time(123)["ok"]
+    assert not convert_units(True, "m", "cm")["ok"]
+    assert not convert_units(float("inf"), "m", "cm")["ok"]
+    r = convert_units("1e308", "km", "mm")
+    assert r["ok"] is False and "不是有效数字" in r["error"]
+
+
+def test_weather_malformed_responses_are_handled_without_raising():
+    calls = {"forecast_days": None}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [
+                "not-a-dict",
+                {"name": "坏坐标", "latitude": "oops", "longitude": 999},
+                {"name": "杭州市", "latitude": "30.27", "longitude": "120.15",
+                 "admin1": "浙江省", "country": "中国"},
+            ]})
+        calls["forecast_days"] = request.url.params.get("forecast_days")
+        return httpx.Response(200, json={
+            "timezone": "Asia/Shanghai",
+            "current": "bad",
+            "daily": {"time": "not-a-list"},
+        })
+
+    r = asyncio.run(fetch_weather("杭州", days=float("inf"), timeout_s="bad",
+                                  transport=httpx.MockTransport(handler)))
+    assert r["ok"] is True and r["city"] == "杭州市" and r["daily"] == []
+    assert calls["forecast_days"] == "1"
+    assert r["current"]["weather"] == "未知天气"
+
+    def non_dict(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [{"latitude": 1, "longitude": 2}]})
+        return httpx.Response(200, json=["not", "an", "object"])
+
+    r2 = asyncio.run(fetch_weather("杭州", transport=httpx.MockTransport(non_dict)))
+    assert r2["ok"] is False and "格式异常" in r2["error"]
+
+    def bad_geocode(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [{"latitude": True, "longitude": 2},
+                                                         {"latitude": 100, "longitude": 2}]})
+        raise AssertionError("不应请求天气接口")
+
+    r3 = asyncio.run(fetch_weather("不存在", transport=httpx.MockTransport(bad_geocode)))
+    assert r3["ok"] is False and "没找到" in r3["error"]
+
+    assert asyncio.run(fetch_weather(""))["ok"] is False
+
+
+def test_weather_http_and_network_errors():
+    def geocode_ok(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [{"name": "杭州", "latitude": 30, "longitude": 120}]})
+        return httpx.Response(500)
+
+    r = asyncio.run(fetch_weather("杭州", transport=httpx.MockTransport(geocode_ok)))
+    assert r["ok"] is False and "HTTP 500" in r["error"]
+
+    def geocode_timeout(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [{"name": "杭州", "latitude": 30, "longitude": 120}]})
+        raise httpx.ReadTimeout("slow", request=request)
+
+    r2 = asyncio.run(fetch_weather("杭州", transport=httpx.MockTransport(geocode_timeout)))
+    assert r2["ok"] is False and "超时" in r2["error"]
+
+    def geocode_conn_error(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api" in str(request.url):
+            return httpx.Response(200, json={"results": [{"name": "杭州", "latitude": 30, "longitude": 120}]})
+        raise httpx.ConnectError("down", request=request)
+
+    r3 = asyncio.run(fetch_weather("杭州", transport=httpx.MockTransport(geocode_conn_error)))
+    assert r3["ok"] is False and "连接失败" in r3["error"]

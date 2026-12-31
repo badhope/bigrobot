@@ -103,13 +103,14 @@ README.en.md           English README
 
 最近一次本地验证（2026-12-31）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 456 项通过（persona 82 / guard 105 / actions 75 / emotes 60 / relations 41 / webguard 85 / tools 8）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 467 项通过（persona 82 / guard 105 / actions 76 / emotes 60 / relations 41 / webguard 88 / tools 15）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
 - 控制台主题模板与桌面连接页：Headless Chromium 截图自查通过（亮/暗主题、桌面设置页 1280×820 无溢出）。
 - 桌面端：`node --test clients/desktop/test/lib.test.cjs` 10 项通过，`node --check main.cjs / lib.cjs` 通过。
 - Android：`ShellUtilsTest` 31 项 JVM 断言（本轮未改 Android 代码；当前环境无 javac/ECJ，未重跑）。
 
 ## 更新记录
 
+- **2026-12-31**：收尾加固：webguard 多 IP 重试共享连接超时总预算并按剩余 IP 均分、搜索结果兼容 Atom `<feed>`（测试 85 → 88）；tools 天气/时间/单位输入校验收紧并补齐 4 个工具组件/命令/清单测试（8 → 15）；actions `import_state` 清洗畸形审批记录（75 → 76）；全量 456 → **467 passed**。
 - **2026-12-31**：webguard `search_web` 接入 DNS 固定连接防 rebinding（Host/SNI 保留、多 IP 重试、逐跳重解析、非 RSS 与危险协议过滤）并补齐 4 项搜索测试；relations OneBot HTTP 地址解析支持 IPv6 方括号并跳过非法主机/越界端口（测试 451 → **456 passed**）。
 - **2026-12-31**：全仓清理与配置模块化：7 个插件新增 `core/config.py`（类型容错、NaN/布尔防护、范围钳制，配置解析与宿主解耦）；修正 `emotes`/`webguard` manifest 默认值漂移；relations 移除旧 system 注入入口、隐藏配置与硬编码 NapCat 目录，新增 `onebot_config_dir`；清理 emotes 私有提示词/旧同义词、guard/persona/actions/relations 死代码；全部插件 README 对齐当前命令与默认值（测试 440 → **451 passed**）。
 - **2026-12-30**：actions 新增 `/actions show <ID>` 审批详情与 `scripts/verify_audit_export.py` 离线校验脚本（测试 436 → 440 passed）。

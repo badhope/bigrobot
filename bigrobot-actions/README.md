@@ -1,6 +1,6 @@
 # bigrobot-actions — 动作风险分级 · 审批 · 审计哈希链
 
-从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.13，插件名 `badhope/bigrobot-actions`）。
+从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.14，插件名 `badhope/bigrobot-actions`）。
 给 LLM 的平台调用装上「先分级、再判权、危险动作人工批、全程可校验」四道闸。
 
 ## 做了什么
@@ -32,7 +32,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-actions-0.0.13.lbpkg
+lbp install dist/badhope-bigrobot-actions-0.0.14.lbpkg
 ```
 
 权限：`storage.plugin`、`bot.read`、`bot.platform_api`、`bot.message.send`。其中 `bot.read` 用于群名片同步时列出机器人列表；安装后需在插件权限页确认授予全部声明的权限（或通过 `PUT /api/v1/plugins/badhope/bigrobot-actions/permissions` 带 `confirm=true` 确认）。
@@ -72,17 +72,17 @@ lbp install dist/badhope-bigrobot-actions-0.0.13.lbpkg
 ## 数据
 
 插件存储键 `bigrobot_actions_state_v1`：`{version:1, approvals, audit}`（策略不落盘，始终以插件配置为准）；`bigrobot_actions_card_sync_v1` 存最近一次群名片同步结果。
-`export_state/import_state` 可用于备份迁移；`AuditChain.export_document()` 额外带 `merkle_root` 与 `count`，可交给 `verify_export_document()` 离线复核，也可直接用自带脚本离线校验：`python3 scripts/verify_audit_export.py export.json`（或从标准输入 `-` 读取，退出码 0/1/2）。
+`export_state/import_state` 可用于备份迁移；`import_state` 会跳过非对象/缺少动作或编号的脏审批记录，把未知状态标为失败、把非法参数/风险等级/过期时间归一到安全默认值，并按 `max_approvals` 裁剪，损坏的存储不会让 `/actions pending`、详情或批准流程崩溃；`AuditChain.export_document()` 额外带 `merkle_root` 与 `count`，可交给 `verify_export_document()` 离线复核，也可直接用自带脚本离线校验：`python3 scripts/verify_audit_export.py export.json`（或从标准输入 `-` 读取，退出码 0/1/2）。
 
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 75 passed
+python -m pytest tests -q   # 76 passed
 lbp build
 ```
 
 覆盖：注册表 31 动作与参数清洗（含 NUL 清理）、策略判定矩阵、审批生命周期与篡改检测、批量拒绝、单条审批详情、哈希链校验（结构连续性 + Merkle 根/包含证明 + 离线导出及 CLI 校验）、审计脱敏、
-执行器（local/adapter/raw/send）、插件配置、工具调用、命令。
+执行器（local/adapter/raw/send）、畸形导入状态清洗、插件配置、工具调用、命令。
 
 ## 已知边界
 

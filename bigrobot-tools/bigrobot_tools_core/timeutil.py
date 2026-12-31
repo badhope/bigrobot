@@ -8,7 +8,7 @@ _WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日
 
 
 def current_time(timezone: str = "Asia/Shanghai") -> dict:
-    tz_name = (timezone or "Asia/Shanghai").strip()
+    tz_name = str(timezone or "Asia/Shanghai").strip() or "Asia/Shanghai"
     try:
         tz = ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, ValueError):

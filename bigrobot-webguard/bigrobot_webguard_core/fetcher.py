@@ -11,6 +11,7 @@ import io
 import ipaddress
 import os
 import re
+import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Optional
 from urllib.parse import urlencode, urljoin, urlparse
@@ -324,6 +325,73 @@ def _pin_targets(url_str: str, resolver: IpResolver) -> tuple[httpx.URL, list[st
     return u, _order_ips(good)
 
 
+def _remaining_attempt_timeout(
+    timeout: httpx.Timeout,
+    deadline: Optional[float],
+    now: Optional[float] = None,
+    attempts_left: int = 1,
+) -> Optional[httpx.Timeout]:
+    """多 IP 重试时让连接超时总预算覆盖全部尝试（学自 safehttpx 的 connect deadline）。
+
+    deadline 为 None 表示只有单个目标，沿用客户端默认超时；剩余预算按剩余 IP 数均分
+    （先试的 IP 不会一次耗尽后续机会），预算耗尽直接抛 ConnectTimeout，由外层统一
+    转成「超时」错误，不再给后续 IP 重新发一份完整超时。
+    """
+    if deadline is None:
+        return None
+    remaining = deadline - (time.monotonic() if now is None else now)
+    if remaining <= 0:
+        raise httpx.ConnectTimeout("连接超时总预算已用尽")
+    share = remaining / max(1, attempts_left)
+    base_connect = timeout.connect
+    connect = share if base_connect is None else min(base_connect, share)
+    return httpx.Timeout(connect=connect, read=timeout.read, write=timeout.write, pool=timeout.pool)
+
+
+async def _send_pinned_get(
+    client: httpx.AsyncClient,
+    targets: list[Optional[str]],
+    current: str,
+    url_obj: Optional[httpx.URL],
+    timeout: httpx.Timeout,
+) -> httpx.Response:
+    """按顺序向 targets 发 GET；连接前失败换下一个 IP，连接超时总预算不随 IP 数放大。"""
+    deadline: Optional[float] = None
+    if len(targets) > 1 and timeout.connect is not None:
+        deadline = time.monotonic() + timeout.connect
+    resp = None
+    last_connect_exc: Optional[Exception] = None
+    req = None
+    total_targets = len(targets)
+    for index, ip in enumerate(targets):
+        req_headers = None
+        req_extensions = None
+        req_url = current
+        if ip is not None and url_obj is not None:
+            req_url = str(url_obj.copy_with(host=ip))
+            req_headers = {"Host": url_obj.netloc.decode("ascii")}
+            req_extensions = {"sni_hostname": url_obj.host}
+        attempt_timeout = _remaining_attempt_timeout(timeout, deadline, attempts_left=total_targets - index)
+        try:
+            if attempt_timeout is None:
+                req = client.build_request("GET", req_url, headers=req_headers, extensions=req_extensions)
+            else:
+                req = client.build_request(
+                    "GET", req_url, headers=req_headers, extensions=req_extensions, timeout=attempt_timeout
+                )
+            resp = await client.send(req, stream=True)
+            break
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            last_connect_exc = exc
+            resp = None
+            continue
+    if resp is None:
+        if last_connect_exc is not None:
+            raise last_connect_exc
+        raise httpx.ConnectError("connect failed", request=req)
+    return resp
+
+
 async def safe_fetch(
     url: str,
     *,
@@ -375,29 +443,8 @@ async def safe_fetch(
                         return _fail(url, f"这个链接不能打开：{exc}", redirects=redirects)
                     targets = list(ips)
 
-                # 依次尝试校验过的公网 IP（只有连接建立前失败才换下一个 IP）
-                resp = None
-                last_connect_exc: Optional[Exception] = None
-                for ip in targets:
-                    req_headers = None
-                    req_extensions = None
-                    req_url = current
-                    if ip is not None and url_obj is not None:
-                        req_url = str(url_obj.copy_with(host=ip))
-                        req_headers = {"Host": url_obj.netloc.decode("ascii")}
-                        req_extensions = {"sni_hostname": url_obj.host}
-                    try:
-                        req = client.build_request("GET", req_url, headers=req_headers, extensions=req_extensions)
-                        resp = await client.send(req, stream=True)
-                        break
-                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                        last_connect_exc = exc
-                        resp = None
-                        continue
-                if resp is None:
-                    if last_connect_exc is not None:
-                        raise last_connect_exc
-                    raise httpx.ConnectError("connect failed", request=req)
+                # 依次尝试校验过的公网 IP（只有连接建立前失败才换下一个 IP；连接超时共享总预算）
+                resp = await _send_pinned_get(client, targets, current, url_obj, timeout)
                 try:
                     status = resp.status_code
                     if status in _REDIRECT_CODES:
@@ -508,6 +555,73 @@ def _clean_result_link(link: str) -> str:
     return link
 
 
+def _local_tag(tag) -> str:
+    return str(tag or "").rsplit("}", 1)[-1].lower()
+
+
+def _child_text(parent, name: str) -> str:
+    for child in list(parent):
+        if _local_tag(child.tag) == name:
+            return "".join(child.itertext()).strip()
+    return ""
+
+
+def _atom_link(entry) -> str:
+    fallback = ""
+    for child in list(entry):
+        if _local_tag(child.tag) != "link":
+            continue
+        href = str(child.attrib.get("href") or "").strip()
+        if not href:
+            continue
+        rel = str(child.attrib.get("rel") or "alternate").strip().lower()
+        if rel == "alternate":
+            return href
+        if not fallback:
+            fallback = href
+    return fallback
+
+
+def _parse_search_feed(content: bytes, limit: int) -> Optional[list[dict]]:
+    """解析 Bing 搜索的 RSS 或 Atom 响应；非这两种根元素返回 None（视作解析失败）。"""
+    root = DefusedET.fromstring(content)
+    root_tag = _local_tag(root.tag)
+    items: list[dict] = []
+    if root_tag == "rss":
+        for channel in list(root):
+            if _local_tag(channel.tag) != "channel":
+                continue
+            for item in list(channel):
+                if _local_tag(item.tag) != "item":
+                    continue
+                title = _child_text(item, "title")
+                link = _clean_result_link(_child_text(item, "link"))
+                desc = _html_to_text(_child_text(item, "description"))
+                items.append({"title": title, "url": link, "snippet": desc})
+    elif root_tag == "feed":
+        for entry in list(root):
+            if _local_tag(entry.tag) != "entry":
+                continue
+            title = _child_text(entry, "title")
+            link = _clean_result_link(_atom_link(entry))
+            raw_desc = _child_text(entry, "summary") or _child_text(entry, "content")
+            desc = _html_to_text(raw_desc)
+            items.append({"title": title, "url": link, "snippet": desc})
+    else:
+        return None
+    out: list[dict] = []
+    for it in items:
+        if not it["title"] or not it["url"]:
+            continue
+        desc = it["snippet"]
+        if len(desc) > 320:
+            desc = desc[:320].rstrip() + "…"
+        out.append({"title": it["title"][:180], "url": it["url"], "snippet": desc})
+        if len(out) >= limit:
+            break
+    return out
+
+
 async def search_web(
     query: str,
     *,
@@ -562,29 +676,7 @@ async def search_web(
                         return _search_error(q, f"搜索服务地址不能访问：{exc}")
                     targets = list(ips)
 
-                resp = None
-                last_connect_exc: Optional[Exception] = None
-                req = None
-                for ip in targets:
-                    req_headers = None
-                    req_extensions = None
-                    req_url = current
-                    if ip is not None and url_obj is not None:
-                        req_url = str(url_obj.copy_with(host=ip))
-                        req_headers = {"Host": url_obj.netloc.decode("ascii")}
-                        req_extensions = {"sni_hostname": url_obj.host}
-                    try:
-                        req = client.build_request("GET", req_url, headers=req_headers, extensions=req_extensions)
-                        resp = await client.send(req, stream=True)
-                        break
-                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                        last_connect_exc = exc
-                        resp = None
-                        continue
-                if resp is None:
-                    if last_connect_exc is not None:
-                        raise last_connect_exc
-                    raise httpx.ConnectError("connect failed", request=req)
+                resp = await _send_pinned_get(client, targets, current, url_obj, timeout)
                 try:
                     status = resp.status_code
                     if status in _REDIRECT_CODES:
@@ -614,21 +706,9 @@ async def search_web(
                     break
                 finally:
                     await resp.aclose()
-        root = DefusedET.fromstring(content)
-        if root.tag.rsplit("}", 1)[-1].lower() != "rss":
-            return _search_error(q, "搜索结果解析失败（返回的不是 RSS）")
-        out = []
-        for item in root.findall("./channel/item"):
-            title = (item.findtext("title") or "").strip()
-            link = _clean_result_link(item.findtext("link") or "")
-            desc = _html_to_text(item.findtext("description") or "")
-            if not title or not link:
-                continue
-            if len(desc) > 320:
-                desc = desc[:320].rstrip() + "…"
-            out.append({"title": title[:180], "url": link, "snippet": desc})
-            if len(out) >= n:
-                break
+        out = _parse_search_feed(content, n)
+        if out is None:
+            return _search_error(q, "搜索结果解析失败（返回的不是 RSS/Atom）")
         return {"ok": True, "query": q, "engine": "bing-rss", "count": len(out), "results": out}
     except httpx.TimeoutException:
         return _search_error(q, "搜索超时")

@@ -1,6 +1,6 @@
 # bigrobot-tools
 
-BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.4，插件名 `badhope/bigrobot-tools`），给机器人补上几项轻量能力：
+BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.5，插件名 `badhope/bigrobot-tools`），给机器人补上几项轻量能力：
 
 | 工具 | 作用 | 实现 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.4，插件名 `b
 ## 安装
 
 ```bash
-lbp install dist/badhope-bigrobot-tools-0.0.4.lbpkg
+lbp install dist/badhope-bigrobot-tools-0.0.5.lbpkg
 pip install -r requirements.txt   # httpx / simpleeval / pint
 ```
 
@@ -32,10 +32,12 @@ pip install -r requirements.txt   # httpx / simpleeval / pint
 
 ```bash
 cd bigrobot-tools
-python3 -m pytest tests -q   # 8 passed
+python3 -m pytest tests -q   # 15 passed
 ruff check --select F,E9,B .
 lbp build
 ```
+
+测试覆盖：计算器（安全求值、指数/结果上限、异常表达式）、单位换算（中英文别名、量纲校验、布尔/NaN/Inf/溢出拒绝）、时间时区（含空白与非法时区）、天气（MockTransport 模拟城市后缀回退、非法坐标/非字典响应/HTTP 错误/超时/断网兜底）、4 个 Tool 组件包装、`/tools` 命令、配置解析与 manifest 默认值一致性、依赖与组件清单。
 
 ## 依赖
 

@@ -4,6 +4,20 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 14 轮：收尾可选加固（多 IP 超时预算 / Atom / 工具与状态健壮性）
+
+- **webguard 0.0.8 → 0.0.9**：
+  - `safe_fetch` 与 `search_web` 抽出共用 `_send_pinned_get` / `_remaining_attempt_timeout`：多 IP 重试时单跳 `timeout_s` 的连接超时是**全部尝试共享的总预算**，按剩余 IP 数均分（先失败的 IP 未用完的时间自动留给后续 IP，预算耗尽即 `ConnectTimeout` → 抓取/搜索超时），不再按“最多 3 个 IP × 每 IP 一份完整超时”放大等待（对齐 safehttpx 的 connect deadline 思路，独立实现）。
+  - 搜索结果解析支持 **RSS `<rss>` 与 Atom `<feed>`** 两种根（RSS 按本地标签遍历 `channel/item` 兼容命名空间，Atom 取 `entry` 的 `title`、`link[@rel=alternate]`、`summary`/`content`），非这两种根仍报解析失败；链接协议/账号过滤与摘要截断保持一致。
+  - 测试 85 → **88**（补超时预算纯函数与真实多 IP 请求预算均分、Atom 解析/选择 alternate 链接/危险链接跳过）。
+- **tools 0.0.4 → 0.0.5**：
+  - `fetch_weather` 加固：非法时区输入统一转字符串；城市名限 80 字；`days` 处理 bool/NaN/Inf；`timeout_s` 非数字/NaN/Inf/bool 回落 12s 并钳制 3–30s；地理编码只接受字典且经纬度有限并在合法范围内、跳过脏候选继续尝试下一个城市名后缀；天气响应非字典报「天气服务返回格式异常」；`current`/`daily`/各日数组非预期类型安全归一；`region/city/timezone/date` 强制字符串。
+  - `current_time` 接受任意类型时区输入不抛异常；`convert_units` 拒绝 bool 值。
+  - 补齐此前为空白的组件/插件测试：4 个 Tool 包装（缺参、非 dict、开关、参数透传）、`/tools` 命令状态、天气异常与边界、组件清单可发现性、依赖清单；测试 8 → **15**。
+- **actions 0.0.13 → 0.0.14**：`import_state` 清洗畸形审批记录（跳过非对象/缺动作或编号项；未知状态标为失败并补 error；非法 params/dropped/risk/expires_at 归一安全值；按 `max_approvals` 裁剪），避免损坏存储让 `/actions pending`、详情或批准流程抛异常；测试 75 → **76**。
+- **版本**：persona 0.1.6 / guard 0.0.19 / actions 0.0.14 / emotes 0.0.11 / relations 0.0.11 / webguard 0.0.9 / tools 0.0.5。
+- **验证**：全量 `pytest` **467 passed**（persona 82 / guard 105 / actions 76 / emotes 60 / relations 41 / webguard 88 / tools 15）；7 插件 `ruff` F/E9/B 全过；`lbp build` 7 个包全部成功；桌面 10 passed；本轮未改前端/客户端，无新增截图。
+
 ### 第 13 轮：搜索请求防 DNS rebinding + OneBot 地址边界
 
 - **webguard 0.0.7 → 0.0.8**：`search_web` 与 `safe_fetch` 共用 DNS 固定连接护栏：默认用 `url_guard.check_url` 逐跳校验，解析出公网 IP 后直接连 IP（保留 `Host` 头与 TLS SNI），连接失败按 IPv4/IPv6 交替重试最多 3 个 IP，每个重定向跳重新校验、重新解析，内网解析/内网跳转在发请求前拦截；非 `<rss>` 根（含可解析的 HTML）按解析失败返回，结果链接只保留合法 `http/https` 绝对地址（过滤 `javascript:`/`data:`/带账号密码链接）。

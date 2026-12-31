@@ -103,13 +103,14 @@ README.en.md           English README
 
 Latest local verification (2026-12-31):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 456 tests pass (persona 82 / guard 105 / actions 75 / emotes 60 / relations 41 / webguard 85 / tools 8); `lbp build` succeeds for all 7 `.lbpkg` packages.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 467 tests pass (persona 82 / guard 105 / actions 76 / emotes 60 / relations 41 / webguard 88 / tools 15); `lbp build` succeeds for all 7 `.lbpkg` packages.
 - Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×820 setup page without overflow).
 - Desktop client: `node --test clients/desktop/test/lib.test.cjs` 10 tests pass; `node --check main.cjs / lib.cjs` passes.
 - Android: `ShellUtilsTest` 31 JVM assertions (Android code unchanged in this round; not re-run here because javac/ECJ is unavailable).
 
 ## Changelog
 
+- **2026-12-31**: Final hardening: webguard shares one connect-timeout budget across multi-IP retries (split evenly across remaining IPs) and accepts Atom `<feed>` search results (tests 85 → 88); tools hardened weather/time/unit input validation and added tool-component/command/manifest tests (8 → 15); actions `import_state` sanitizes malformed approvals (75 → 76); total 456 → **467 passed**.
 - **2026-12-31**: webguard `search_web` now uses DNS-pinned connections (Host/SNI preserved, multi-IP retry, per-hop re-resolution, non-RSS and unsafe-scheme filtering) with 4 new search tests; relations OneBot HTTP resolution brackets IPv6 hosts and skips malformed hosts / out-of-range ports (tests 451 → **456 passed**).
 - **2026-12-31**: Repo-wide cleanup and config modularization: all 7 plugins gained `core/config.py` (type-tolerant coercion, NaN/bool guards, range clamping, host-independent config parsing); fixed drifted manifest defaults in `emotes` and `webguard`; relations removed the legacy system-injection path, hidden config keys and hard-coded NapCat directory, adding `onebot_config_dir`; cleaned deployment-specific emote prompts/synonyms and dead code in guard/persona/actions/relations; aligned every plugin README with current commands and defaults (tests 440 → **451 passed**).
 - **2026-12-30**: actions added `/actions show <ID>` approval detail and `scripts/verify_audit_export.py` offline verifier (tests 436 → 440 passed).

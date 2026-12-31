@@ -85,6 +85,8 @@ def _fmt(v: float) -> float | int:
 
 
 def convert_units(value, from_unit: str, to_unit: str) -> dict:
+    if isinstance(value, bool):
+        return {"ok": False, "error": "value 必须是数字"}
     try:
         num = float(value)
     except (TypeError, ValueError):

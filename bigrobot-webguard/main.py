@@ -90,5 +90,5 @@ class BigRobotWebguardPlugin(BasePlugin):
             f"· 单次最多返回 {self.max_chars} 字；响应体上限 {self.max_bytes / 1_000_000:.1f} MB；"
             f"最多 {self.max_redirects} 跳重定向；超时 {self.timeout_s:g}s；Markdown 结构输出：{'开' if self.markdown_output else '关'}",
             "· 防护：仅 http/https 公网地址（逐个 IP 校验并固定连接，防 DNS rebinding）、云元数据地址拉黑、重定向逐跳复查、支持网页/PDF/Word/纯文本",
-            "· 联网搜索：必应 RSS 同样逐跳校验与固定公网 IP 连接，结果链接仅保留 http/https",
+            "· 联网搜索：必应 RSS（兼容 Atom 解析）同样逐跳校验与固定公网 IP 连接，多 IP 共享连接超时预算，结果链接仅保留 http/https",
         ])

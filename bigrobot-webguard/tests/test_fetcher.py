@@ -607,3 +607,88 @@ def test_search_web_blocks_unsafe_redirect_private_resolution_and_errors(monkeyp
         "bad url", url_checker=deny_all, transport=httpx.MockTransport(must_not_call),
     ))
     assert r12["ok"] is False and "拒绝访问内网地址" in r12["error"]
+
+
+# ---------------- 第 14 站：多 IP 连接超时总预算 + 搜索 Atom 兼容 ----------------
+
+def test_remaining_attempt_timeout_shares_connect_budget():
+    import pytest
+
+    base = httpx.Timeout(5.0)
+    t1 = fetcher._remaining_attempt_timeout(base, 105.0, now=100.0, attempts_left=1)
+    assert t1.as_dict() == {"connect": 5.0, "read": 5.0, "write": 5.0, "pool": 5.0}
+    t2 = fetcher._remaining_attempt_timeout(base, 105.0, now=103.0, attempts_left=1)
+    assert t2.connect == 2.0 and t2.read == 5.0 and t2.write == 5.0 and t2.pool == 5.0
+    # 剩余预算按剩余 IP 数均分：两个 IP 时每个先拿一半，第一个失败后第二个可拿回剩余全部
+    t3 = fetcher._remaining_attempt_timeout(base, 105.0, now=100.0, attempts_left=2)
+    assert t3.connect == 2.5 and t3.read == 5.0
+    t4 = fetcher._remaining_attempt_timeout(base, 105.0, now=102.5, attempts_left=2)
+    assert t4.connect == 1.25
+    with pytest.raises(httpx.ConnectTimeout):
+        fetcher._remaining_attempt_timeout(base, 105.0, now=105.0)
+    with pytest.raises(httpx.ConnectTimeout):
+        fetcher._remaining_attempt_timeout(base, 105.0, now=106.0)
+    assert fetcher._remaining_attempt_timeout(base, None) is None
+
+
+def test_multi_ip_connect_timeout_budget_is_shared_between_attempts():
+    seen = []
+
+    async def handler(request):
+        seen.append(dict(request.extensions.get("timeout") or {}))
+        if request.url.host == PIN_A:
+            await asyncio.sleep(0.05)
+            raise httpx.ConnectError("slow first ip", request=request)
+        return httpx.Response(200, text="<html><body><p>第二个 IP 成功</p></body></html>",
+                              headers={"content-type": "text/html"})
+
+    r = asyncio.run(safe_fetch(
+        f"https://{PUBLIC_HOST}/a", url_checker=fake_checker,
+        transport=httpx.MockTransport(handler),
+        resolver=lambda host, port: [PIN_A, PIN_B], timeout_s=1,
+    ))
+    assert r["ok"] is True and "第二个 IP 成功" in r["text"]
+    assert len(seen) == 2
+    # 两个 IP 均分 1s 连接预算：第一个约 0.5s；它 0.05s 就失败后，第二个拿回剩余约 0.95s
+    assert 0.4 < seen[0]["connect"] <= 0.5
+    assert 0.9 < seen[1]["connect"] <= 1.0
+    assert seen[0]["connect"] + seen[1]["connect"] <= 1.5
+    # 其它超时维度不受影响
+    assert seen[0]["read"] == 1.0 and seen[1]["read"] == 1.0
+
+
+def test_search_web_parses_atom_feed_and_skips_bad_links():
+    feed = """<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>搜索</title>
+  <entry>
+    <title>Atom 一</title>
+    <link rel="self" href="https://ok.test/self"/>
+    <link rel="alternate" href="https://ok.test/a1"/>
+    <summary type="html">&lt;b&gt;摘要&lt;/b&gt;一</summary>
+  </entry>
+  <entry>
+    <title>危险协议</title>
+    <link href="javascript:alert(1)"/>
+    <summary>应跳过</summary>
+  </entry>
+  <entry>
+    <title>Atom 二</title>
+    <link href="https://ok.test/a2"/>
+    <content>正文摘要</content>
+  </entry>
+</feed>"""
+
+    def handler(request):
+        return httpx.Response(200, text=feed, headers={"content-type": "application/atom+xml"})
+
+    r = asyncio.run(fetcher.search_web(
+        "atom", limit=5, url_checker=_search_checker,
+        transport=httpx.MockTransport(handler),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r["ok"] is True and r["count"] == 2
+    assert [x["url"] for x in r["results"]] == ["https://ok.test/a1", "https://ok.test/a2"]
+    assert r["results"][0]["title"] == "Atom 一"
+    assert r["results"][0]["snippet"] == "摘要 一"
+    assert r["results"][1]["snippet"] == "正文摘要"

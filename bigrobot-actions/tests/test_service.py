@@ -397,3 +397,40 @@ def test_approval_detail_masks_sensitive_params_and_includes_events():
     assert detail["expires_in_s"] > 0
     assert {e["kind"] for e in detail["audit_events"]} >= {"action.pending_approval"}
     assert run(svc.approval_detail("missing")) is None
+
+
+def test_import_state_sanitizes_malformed_approvals():
+    ex = RecordingExecutor()
+    clock = FakeClock()
+    svc, _ = _svc(ex, clock)
+    pending = run(svc.request("kick_member", {"group_id": "1", "user_id": "2"}, ADMIN))
+    pid = pending["approval_id"]
+    state = json.loads(json.dumps(svc.export_state(), default=str))
+    state["approvals"].update({
+        "bad1": "not-a-dict",
+        "bad2": {"id": "bad2", "action": "kick_member", "status": "pending",
+                 "params": "oops", "expires_at": "never"},
+        "bad3": {"id": "bad3", "action": "kick_member", "status": "weird",
+                 "params": [], "risk": 99, "expires_at": float("inf")},
+        "missing_action": {"id": "empty", "params": {}},
+        "no_id": {"action": "kick_member", "status": "pending",
+                  "params": {"group_id": "1", "user_id": "2"}, "expires_at": clock.t + 100},
+    })
+    svc2, _ = _svc(ex, clock)
+    svc2.import_state(state)
+    assert set(svc2.approvals) == {pid, "bad2", "bad3", "no_id"}
+    assert svc2.approvals["no_id"]["id"] == "no_id"
+    assert svc2.approvals["bad3"]["status"] == "failed"
+    assert svc2.approvals["bad3"]["risk"] == 2
+    assert svc2.approvals["bad3"]["params"] == {} and svc2.approvals["bad3"]["expires_at"] == 0.0
+
+    # 缺失/非法过期时间的 pending 在 pending() 里安全转为过期，不再抛异常
+    out = run(svc2.pending())
+    assert {x["id"] for x in out} == {pid, "no_id"}
+    assert svc2.approvals["bad2"]["status"] == "expired"
+    detail = run(svc2.approval_detail("bad2"))
+    assert detail["status"] == "expired" and detail["params"] == {}
+    # 缺少 params_digest 的导入审批在批准时按参数篡改拒绝，不会执行
+    res = run(svc2.approve("no_id", "admin:1"))
+    assert res["status"] == "error" and "校验失败" in res["error"]
+    assert ex.calls == []
