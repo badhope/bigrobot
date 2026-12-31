@@ -170,3 +170,31 @@ def test_command_fetch_returns_non_dict_safely(monkeypatch):
     cmd = _cmd(plugin)
     out = _cmd_run(cmd, "fetch", ["https://example.com"])
     assert "抓取返回异常" in out
+
+def test_config_module_and_manifest_defaults_match():
+    from pathlib import Path
+
+    import yaml
+
+    from bigrobot_webguard_core.config import as_bool, as_float, as_int, load_config
+
+    cfg = load_config({"max_bytes": 99999999, "search_results": 99, "timeout_s": "nan", "tool_enabled": "no"})
+    assert cfg.max_bytes == 5_000_000 and cfg.search_results == 8
+    assert cfg.timeout_s == 15.0 and cfg.tool_enabled is False
+    assert load_config({"timeout_s": True}).timeout_s == 15.0
+    assert as_bool(0, True) is False and as_int(True, 7) == 7 and as_float("4", 0.0, 1.0, 2.0) == 2.0
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    defaults = {c["name"]: c.get("default") for c in manifest["spec"]["config"]}
+    base = load_config({})
+    assert defaults == {
+        "tool_enabled": base.tool_enabled,
+        "search_enabled": base.search_enabled,
+        "search_results": base.search_results,
+        "max_chars": base.max_chars,
+        "max_bytes": base.max_bytes,
+        "max_redirects": base.max_redirects,
+        "timeout_s": base.timeout_s,
+        "markdown_output": base.markdown_output,
+    }

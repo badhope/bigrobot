@@ -19,43 +19,11 @@ if _PLUGIN_ROOT not in sys.path:
 
 from langbot_plugin.api.definition.plugin import BasePlugin
 
-from bigrobot_webguard_core.fetcher import (
-    MAX_CHARS,
-    MIN_CHARS,
-    safe_fetch,
-    search_web,
-)
+from bigrobot_webguard_core.config import as_int, load_config
+from bigrobot_webguard_core.fetcher import MIN_CHARS, safe_fetch, search_web
 from bigrobot_webguard_core.url_guard import MAX_BYTES, MAX_REDIRECTS
 
 logger = logging.getLogger(__name__)
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_int(value, default: int, lo: int, hi: int) -> int:
-    try:
-        n = int(float(value))
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, n))
-
-
-def _as_float(value, default: float, lo: float, hi: float) -> float:
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, n))
 
 
 class BigRobotWebguardPlugin(BasePlugin):
@@ -74,15 +42,15 @@ class BigRobotWebguardPlugin(BasePlugin):
         self.sync_config()
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.tool_enabled = _as_bool(cfg.get("tool_enabled"), True)
-        self.search_enabled = _as_bool(cfg.get("search_enabled"), True)
-        self.search_results = _as_int(cfg.get("search_results"), 5, 3, 8)
-        self.max_chars = _as_int(cfg.get("max_chars"), 2000, MIN_CHARS, MAX_CHARS)
-        self.max_bytes = _as_int(cfg.get("max_bytes"), MAX_BYTES, 10_000, 5_000_000)
-        self.max_redirects = _as_int(cfg.get("max_redirects"), MAX_REDIRECTS, 0, 5)
-        self.timeout_s = _as_float(cfg.get("timeout_s"), 15.0, 3.0, 30.0)
-        self.markdown_output = _as_bool(cfg.get("markdown_output"), True)
+        cfg = load_config(self.get_config())
+        self.tool_enabled = cfg.tool_enabled
+        self.search_enabled = cfg.search_enabled
+        self.search_results = cfg.search_results
+        self.max_chars = cfg.max_chars
+        self.max_bytes = cfg.max_bytes
+        self.max_redirects = cfg.max_redirects
+        self.timeout_s = cfg.timeout_s
+        self.markdown_output = cfg.markdown_output
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -94,7 +62,7 @@ class BigRobotWebguardPlugin(BasePlugin):
             return json.dumps({"ok": False, "error": "网页抓取已在插件配置中关闭"}, ensure_ascii=False)
         limit = self.max_chars
         if max_chars not in (None, ""):
-            limit = _as_int(max_chars, self.max_chars, MIN_CHARS, self.max_chars)
+            limit = as_int(max_chars, self.max_chars, MIN_CHARS, self.max_chars)
         result = await safe_fetch(
             str(url or ""),
             max_chars=limit,
@@ -110,7 +78,7 @@ class BigRobotWebguardPlugin(BasePlugin):
         await self.ensure_ready()
         if not self.search_enabled:
             return json.dumps({"ok": False, "error": "联网搜索已在插件配置中关闭"}, ensure_ascii=False)
-        n = self.search_results if limit in (None, "") else _as_int(limit, self.search_results, 3, 8)
+        n = self.search_results if limit in (None, "") else as_int(limit, self.search_results, 3, 8)
         result = await search_web(str(query or ""), limit=n, timeout_s=self.timeout_s)
         return json.dumps(result, ensure_ascii=False, default=str)
 

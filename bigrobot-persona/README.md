@@ -15,7 +15,7 @@ BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用�
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-persona-0.1.0.lbpkg
+lbp install dist/badhope-bigrobot-persona-0.1.6.lbpkg
 ```
 
 插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`persona_edge_level`、`persona_edge_overrides`、`gate_mode`、`gate_max_rounds`（1-3，默认 1）、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
@@ -123,4 +123,5 @@ lbp build
 
 插件存储键 `bigrobot_persona_state_v1`，只保存当前角色、会话覆盖、统计与最近 20 条体检摘要；用户原话只保存在内存（每个会话最近 1 条）。不要把具体业务角色卡、真实群聊内容或密钥提交到公开仓库。
 
-- 0.1.5：新增 `gate_max_rounds`（1-3）多轮重写/重答——每轮只在规则分严格提高时采纳，问题清干净提前停止；测试 80 passed。
+- 0.1.6：配置解析/JSON 覆盖解析抽取到 `bigrobot_persona_core/config.py`（`PersonaConfig`），补齐异常输入容错与 manifest 默认值一致性测试，移除未用旧钩子 `tail_reminder_block`；测试 82 passed。
+- 0.1.5：新增 `gate_max_rounds`（1-3）多轮重写/重答——每轮只在规则分严格提高时采纳，问题清干净提前停止。

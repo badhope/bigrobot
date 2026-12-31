@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from .config import as_bool, as_int
+
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -207,25 +209,12 @@ def decide(spec: ActionSpec, principal: Principal, policy: Policy) -> Decision:
 
 def policy_from_config(cfg: dict, forced_approval: frozenset[str] = frozenset()) -> Policy:
     """从 LangBot 插件配置构造策略（宽容解析：坏值退回默认）。"""
-    def _int(v, default):
-        try:
-            return int(v)
-        except (TypeError, ValueError):
-            return default
-
-    def _bool(v, default):
-        if isinstance(v, bool):
-            return v
-        if isinstance(v, str):
-            return v.strip().lower() in ("1", "true", "yes", "on", "是")
-        return default
-
     return Policy(
-        deployment_tier=max(0, min(3, _int(cfg.get("deployment_tier"), 1))),
-        allow_tier3=_bool(cfg.get("allow_tier3"), False),
+        deployment_tier=as_int(cfg.get("deployment_tier"), 1, 0, 3),
+        allow_tier3=as_bool(cfg.get("allow_tier3"), False),
         authorized_qq=frozenset(_split_list(cfg.get("authorized_qq", ""))),
-        l2_enabled=_bool(cfg.get("l2_enabled"), False),
-        t1_allowlist=frozenset(_split_list(cfg.get("t1_allowlist", ""))),
+        l2_enabled=as_bool(cfg.get("l2_enabled"), False),
+        t1_allowlist=frozenset(_split_list(cfg.get("t1_allowlist", "send_message"))),
         forced_approval=forced_approval,
     )
 

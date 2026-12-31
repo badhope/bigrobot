@@ -327,9 +327,6 @@ class ActionService:
     def audit_tail(self, n: int = 10) -> list[dict]:
         return self.audit.tail(n)
 
-    def audit_counts(self) -> dict[str, int]:
-        return self.audit.count_kinds()
-
     # ---------------- 内部 ----------------
 
     async def _create_approval(

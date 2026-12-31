@@ -1,6 +1,6 @@
 # bigrobot-actions — 动作风险分级 · 审批 · 审计哈希链
 
-从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.12，插件名 `badhope/bigrobot-actions`）。
+从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.13，插件名 `badhope/bigrobot-actions`）。
 给 LLM 的平台调用装上「先分级、再判权、危险动作人工批、全程可校验」四道闸。
 
 ## 做了什么
@@ -32,7 +32,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-actions-0.0.12.lbpkg
+lbp install dist/badhope-bigrobot-actions-0.0.13.lbpkg
 ```
 
 权限：`storage.plugin`、`bot.read`、`bot.platform_api`、`bot.message.send`。其中 `bot.read` 用于群名片同步时列出机器人列表；安装后需在插件权限页确认授予全部声明的权限（或通过 `PUT /api/v1/plugins/badhope/bigrobot-actions/permissions` 带 `confirm=true` 确认）。
@@ -77,7 +77,7 @@ lbp install dist/badhope-bigrobot-actions-0.0.12.lbpkg
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 74 passed
+python -m pytest tests -q   # 75 passed
 lbp build
 ```
 

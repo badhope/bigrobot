@@ -203,6 +203,8 @@ def test_policy_from_config_tolerates_bad_input():
 
     default = policy_from_config({})
     assert default.deployment_tier == 1 and default.l2_enabled is False
+    assert default.t1_allowlist == frozenset({"send_message"})
+    assert default.allow_tier3 is False and default.authorized_qq == frozenset()
 
 
 # ---------------- audit chain ----------------

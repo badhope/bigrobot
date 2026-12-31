@@ -1,7 +1,7 @@
 # bigrobot-webguard — SSRF 安全网页抓取
 
 从 BigRobot 的 `core/url_guard.py` 与抓取工具边界移植、按 LangBot 插件形态重写的安全抓取插件
-（插件名 `badhope/bigrobot-webguard`）。给 LLM 一个 `safe_fetch_url` 工具。
+（v0.0.7，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
 
 ## 拦住什么
 
@@ -25,7 +25,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-webguard-0.0.6.lbpkg
+lbp install dist/badhope-bigrobot-webguard-0.0.7.lbpkg
 pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx
 ```
 
@@ -34,7 +34,9 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 | 配置项 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `tool_enabled` | boolean | `true` | 是否把 `safe_fetch_url` 工具暴露给模型 |
-| `max_chars` | integer | `2000` | 返回正文最大字符数 |
+| `search_enabled` | boolean | `true` | 是否把 `search_web` 搜索工具暴露给模型 |
+| `search_results` | integer | `5` | 搜索默认返回结果条数（3–8） |
+| `max_chars` | integer | `2000` | 返回正文最大字符数（单次可调，范围见 `fetcher.MAX_CHARS`） |
 | `max_bytes` | integer | `2000000` | 响应体最大字节数（约 2MB） |
 | `max_redirects` | integer | `3` | 最多跟随几跳重定向 |
 | `timeout_s` | float | `15` | 单跳请求超时（秒） |
@@ -62,6 +64,8 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 
 失败时 `ok=false`，`error` 是中文/英文可读原因（如「地址不是公网地址」「只允许 http/https」「HTTP 403」）。
 
+`search_web(query, limit?)`：返回搜索结果列表（标题/链接/摘要），结果条数受 `search_results`（3–8）约束；受 `search_enabled` 开关控制。
+
 ## 命令（`/webguard`，管理员）
 
 | 子命令 | 别名 | 作用 |
@@ -72,11 +76,11 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 80 passed
+python -m pytest tests -q   # 81 passed
 lbp build
 ```
 
-覆盖：协议/userinfo/控制字符/畸形端口/超长 URL 拒绝、私有/回环/链路本地/多播/保留/IPv4-mapped/元数据地址判定、
+覆盖：配置解析与 manifest 默认值、协议/userinfo/控制字符/畸形端口/超长 URL 拒绝、私有/回环/链路本地/多播/保留/IPv4-mapped/元数据地址判定、
 DNS 多 IP 任一非公网即拒、重定向逐跳校验与跳数上限、非法跳转协议、非文本 Content-Type、流式字节上限、
 HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底、DNS 固定连接（Host/SNI/换 IP 重试/逐跳重解析/内网解析拒绝）、HTML 与 DOCX 的 Markdown 结构输出、插件配置与命令。
 

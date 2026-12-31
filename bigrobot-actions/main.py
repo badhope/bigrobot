@@ -23,6 +23,7 @@ if _PLUGIN_ROOT not in sys.path:
 
 from langbot_plugin.api.definition.plugin import BasePlugin
 
+from bigrobot_actions_core.config import load_config
 from bigrobot_actions_core.authz import (
     PRINCIPAL_ADMIN,
     PRINCIPAL_QQ,
@@ -46,25 +47,6 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_actions_state_v1"
 CARD_SYNC_KEY = "bigrobot_actions_card_sync_v1"
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_int(value, default: int) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
 
 
 def principal_from_context(context) -> Principal:
@@ -105,15 +87,16 @@ class BigRobotActionsPlugin(BasePlugin):
         self.sync_config()
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.tool_enabled = _as_bool(cfg.get("tool_enabled"), True)
-        policy = policy_from_config(cfg, FORCED_APPROVAL_ALWAYS)
+        raw = self.get_config() or {}
+        cfg = load_config(raw)
+        self.tool_enabled = cfg.tool_enabled
+        policy = policy_from_config(raw, FORCED_APPROVAL_ALWAYS)
         self.service.set_policy(policy)
-        self.service.approval_ttl_s = max(15, _as_int(cfg.get("approval_ttl_s"), 300))
-        self.service.audit.max_entries = max(10, _as_int(cfg.get("max_audit_entries"), 2000))
+        self.service.approval_ttl_s = cfg.approval_ttl_s
+        self.service.audit.max_entries = cfg.max_audit_entries
         self.service.audit.trim()
-        self.auto_sync_group_card = _as_bool(cfg.get("auto_sync_group_card"), True)
-        self.group_card_name = str(cfg.get("group_card_name") or "BigRobot").strip() or "BigRobot"
+        self.auto_sync_group_card = cfg.auto_sync_group_card
+        self.group_card_name = cfg.group_card_name
 
     async def ensure_ready(self) -> None:
         self.sync_config()

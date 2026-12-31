@@ -13,43 +13,33 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-def test_record_group_message_and_inject(plugin):
+def test_record_group_message_and_context(plugin):
     plugin.record_group_message("100001", "1000002", "示例用户", group_name="示例测试群")
-    skey = "group_100001"
-    msgs = [SimpleNamespace(role="system", content="你是示例角色。"), SimpleNamespace(role="user", content="在吗")]
-    assert plugin.inject_into_messages(msgs, skey) is True
-    text = msgs[0].content
-    assert "你是示例角色。" in text
+    text = plugin.build_user_context("group_100001")
     assert RELATIONS_MARKER in text
     assert "示例用户（QQ 1000002）" in text
     assert "当前群：示例测试群" in text
-    # 同一轮不重复注入
-    assert plugin.inject_into_messages(msgs, skey) is False
-    assert text == msgs[0].content
 
 
-def test_inject_without_system_inserts_one(plugin):
-    plugin.record_group_message("100", "2001", "小林", group_name="测试群")
-    msgs = [SimpleNamespace(role="user", content="hello")]
-    assert plugin.inject_into_messages(msgs, "group_100") is True
-    assert msgs[0].role == "system" and RELATIONS_MARKER in msgs[0].content
-    assert msgs[1].role == "user"
+def test_build_user_context_empty_without_data_and_with_recent(plugin):
+    assert plugin.build_user_context("group_100") == ""
+    plugin.record_recent_group("100", "2001", "小林", "晚上好")
+    text = plugin.build_user_context("group_100")
+    assert "最近群聊" in text and "晚上好" in text
 
 
 def test_inject_disabled(plugin):
     plugin.record_group_message("100", "2001", "小林", group_name="测试群")
     plugin.get_config = lambda: {"inject_enabled": False}
-    msgs = [SimpleNamespace(role="system", content="base")]
-    assert plugin.inject_into_messages(msgs, "group_100") is False
-    assert msgs[0].content == "base"
+    plugin.sync_config()
+    assert plugin.build_user_context("group_100") == ""
 
 
 def test_private_injection(plugin):
     plugin.record_private_message("1000002", "示例用户")
-    msgs = [SimpleNamespace(role="system", content="base")]
-    assert plugin.inject_into_messages(msgs, "person_1000002") is True
-    assert "私聊印象" in msgs[0].content
-    assert "示例用户" in msgs[0].content
+    text = plugin.build_user_context("person_1000002")
+    assert "私聊印象" in text
+    assert "示例用户" in text
 
 
 def test_remember_peer_tool_group(plugin):
@@ -192,3 +182,59 @@ def test_on_installation_revoked_cancels_pending_debounced_persist(plugin):
         assert plugin._test_storage == {}  # 卸载清理不掉写，也不留悬挂任务
 
     _run(main())
+
+
+def test_config_module_and_manifest_defaults_match(monkeypatch):
+    from pathlib import Path
+
+    import yaml
+
+    from bigrobot_relations_core.config import as_bool, as_int, load_config, parse_ids
+
+    monkeypatch.delenv("BIGROBOT_ONEBOT_CONFIG_DIR", raising=False)
+    cfg = load_config({
+        "max_other_peers": 99,
+        "max_notes": 1,
+        "bot_qq_ids": "2001，2002; 2003",
+        "onebot_config_dir": " /tmp/napcat ",
+    })
+    assert cfg.max_other_peers == 12 and cfg.max_notes == 3
+    assert cfg.bot_ids == frozenset({"2001", "2002", "2003", "1000001"})
+    assert cfg.onebot_config_dir == "/tmp/napcat"
+    assert load_config({}, "/env/napcat").onebot_config_dir == "/env/napcat"
+    assert parse_ids("a, b；c") == frozenset({"a", "b", "c"})
+    assert as_bool("off", True) is False and as_int(True, 5) == 5
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    defaults = {c["name"]: c.get("default") for c in manifest["spec"]["config"]}
+    base = load_config({}, "")
+    assert defaults == {
+        "inject_enabled": base.inject_enabled,
+        "auto_learn_names": base.auto_learn_names,
+        "max_other_peers": base.max_other_peers,
+        "max_inject_chars": base.max_inject_chars,
+        "max_notes": base.max_notes,
+        "recent_context_enabled": base.recent_context_enabled,
+        "recent_context_max_messages": base.recent_context_max_messages,
+        "history_fetch_enabled": base.history_fetch_enabled,
+        "history_fetch_max_messages": base.history_fetch_max_messages,
+        "bot_qq_ids": "1000001",
+        "onebot_config_dir": base.onebot_config_dir,
+    }
+    assert base.bot_ids == frozenset({"1000001"})
+
+
+def test_resolve_onebot_http_from_config_dir_and_missing(plugin, tmp_path):
+    import pytest
+
+    plugin.onebot_config_dir = ""
+    with pytest.raises(RuntimeError, match="onebot_config_dir"):
+        plugin._resolve_onebot_http()
+
+    cfg = tmp_path / "onebot11_1000001.json"
+    cfg.write_text(json.dumps({
+        "network": {"httpServers": [{"enable": True, "host": "0.0.0.0", "port": "3100", "token": "t0"}]}
+    }), encoding="utf-8")
+    plugin.onebot_config_dir = str(tmp_path)
+    assert plugin._resolve_onebot_http() == ("http://127.0.0.1:3100", "t0")

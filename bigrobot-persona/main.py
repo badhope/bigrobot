@@ -31,50 +31,18 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from bigrobot_persona_core import ensemble, persona_caps, personas, quality
 from bigrobot_persona_core.character import DEFAULT_EDGE_LEVEL, EDGE_LABELS, CharacterCard, load_all, normalize_edge_level
 from bigrobot_persona_core.character_guard import check_reply
+from bigrobot_persona_core.config import load_config
 
 logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_persona_state_v1"
 
-VALID_MODES = ("off", "audit", "rewrite", "ensemble")
 PERSONA_MARKER = "【角色人设 · "
 PERSONA_END = "【角色人设结束】"
 AGENT_CONTEXT_LIMIT = 1200  # AgentContextRequested.context_text 的宿主上限
 RECENT_MAX = 20
 STAT_KEYS = ("injected", "agent_context", "checked", "high", "rewritten", "regen", "ensemble_chosen",
              "rewrite_failed", "no_llm", "guard_hits", "images_attached")
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_float(value, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-def _as_int(value, default: int) -> int:
-    if isinstance(value, bool):
-        return default
-    if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(float(value.strip()))
-        except ValueError:
-            return default
-    return default
-
 
 
 def _plain(value) -> str:
@@ -155,81 +123,20 @@ class BigRobotPersonaPlugin(BasePlugin):
         self.sync_config()
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.inject_enabled = _as_bool(cfg.get("inject_enabled"), True)
-        mode = str(cfg.get("inject_mode") or "append").strip().lower()
-        self.inject_mode = "replace" if mode == "replace" else "append"
-        default_id = str(cfg.get("default_persona") or "demo").strip()
-        self.default_persona = default_id if default_id in self.cards else "demo"
-        gm = str(cfg.get("gate_mode") or "rewrite").strip().lower()
-        self.gate_mode = gm if gm in VALID_MODES else "rewrite"
-        self.gate_max_rounds = max(1, min(3, _as_int(cfg.get("gate_max_rounds"), 1)))
-        self.model_uuid = str(cfg.get("model_uuid") or "").strip()
-        self.rewrite_timeout_s = min(120.0, max(5.0, _as_float(cfg.get("rewrite_timeout_s"), 30.0)))
-        self.caps_items = self._parse_caps(cfg.get("persona_caps_items"))
-        self.slot_overrides = self._parse_slot_overrides(cfg.get("persona_slot_overrides"))
-        self.edge_level = normalize_edge_level(cfg.get("persona_edge_level", DEFAULT_EDGE_LEVEL))
-        self.edge_overrides = self._parse_edge_overrides(cfg.get("persona_edge_overrides"))
-        self.attach_images_enabled = _as_bool(cfg.get("attach_images_enabled"), True)
-        try:
-            max_img = int(float(cfg.get("attach_max_images", 2)))
-        except (TypeError, ValueError):
-            max_img = 2
-        self.attach_max_images = max(0, min(4, max_img))
-
-    @staticmethod
-    def _parse_slot_overrides(raw) -> dict[str, dict[str, str]]:
-        """解析 persona_slot_overrides：{"card_id": {"slot": "value"}}，非法内容忽略。"""
-        if isinstance(raw, dict):
-            data = raw
-        else:
-            text = str(raw or "").strip()
-            if not text:
-                return {}
-            try:
-                data = json.loads(text)
-            except ValueError:
-                logger.warning("bigrobot-persona: persona_slot_overrides 不是合法 JSON，已忽略")
-                return {}
-        if not isinstance(data, dict):
-            return {}
-        out: dict[str, dict[str, str]] = {}
-        for pid, mapping in data.items():
-            if not isinstance(pid, str) or not isinstance(mapping, dict):
-                continue
-            clean = {str(k): str(v) for k, v in mapping.items()
-                     if isinstance(k, str) and isinstance(v, (str, int, float))}
-            if clean:
-                out[pid.strip()] = clean
-        return out
-
-    @staticmethod
-    def _parse_edge_overrides(raw) -> dict[str, int]:
-        """解析 persona_edge_overrides：{"card_id": 0-3}，非法项忽略并钳制到 0-3。"""
-        if isinstance(raw, dict):
-            data = raw
-        else:
-            text = str(raw or "").strip()
-            if not text:
-                return {}
-            try:
-                data = json.loads(text)
-            except ValueError:
-                logger.warning("bigrobot-persona: persona_edge_overrides 不是合法 JSON，已忽略")
-                return {}
-        if not isinstance(data, dict):
-            return {}
-        out: dict[str, int] = {}
-        for pid, value in data.items():
-            if not isinstance(pid, str) or isinstance(value, bool):
-                continue
-            if not isinstance(value, (int, float, str)):
-                continue
-            try:
-                out[pid.strip()] = normalize_edge_level(value)
-            except (TypeError, ValueError):
-                continue
-        return out
+        cfg = load_config(self.get_config(), self.cards)
+        self.inject_enabled = cfg.inject_enabled
+        self.inject_mode = cfg.inject_mode
+        self.default_persona = cfg.default_persona
+        self.gate_mode = cfg.gate_mode
+        self.gate_max_rounds = cfg.gate_max_rounds
+        self.model_uuid = cfg.model_uuid
+        self.rewrite_timeout_s = cfg.rewrite_timeout_s
+        self.caps_items = cfg.caps_items
+        self.slot_overrides = cfg.slot_overrides
+        self.edge_level = cfg.edge_level
+        self.edge_overrides = cfg.edge_overrides
+        self.attach_images_enabled = cfg.attach_images_enabled
+        self.attach_max_images = cfg.attach_max_images
 
     def edge_level_for(self, card: CharacterCard) -> int:
         """当前卡生效的表达尺度：卡级覆盖优先，其次全局配置，范围 0-3。"""
@@ -239,21 +146,6 @@ class BigRobotPersonaPlugin(BasePlugin):
         """渲染角色卡：注入槽位覆盖，并追加当前表达尺度段（仅调锋利度，红线不变）。"""
         overrides = self.slot_overrides.get(card.id)
         return card.render(overrides, edge_level=self.edge_level_for(card))
-
-    @staticmethod
-    def _parse_caps(raw) -> dict:
-        if isinstance(raw, dict):
-            data = raw
-        else:
-            text = str(raw or "").strip()
-            if not text:
-                return {}
-            try:
-                data = json.loads(text)
-            except ValueError:
-                logger.warning("bigrobot-persona: persona_caps_items 不是合法 JSON，已忽略")
-                return {}
-        return persona_caps.normalize_items(data)
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -351,10 +243,6 @@ class BigRobotPersonaPlugin(BasePlugin):
         """完整静态人设块：整段放进同一条 system 消息，保持逐字节稳定，利于 prompt cache。"""
         body = f"{PERSONA_MARKER}{card.name}（{card.id}）】\n{self.card_text(card)}"
         return f"{body}\n{PERSONA_END}"
-
-    def tail_reminder_block(self, card: CharacterCard) -> str:
-        """可选末尾提醒钩子；模板默认不追加，私有角色可在自己的构建里扩展。"""
-        return ""
 
     def agent_context_text(self, skey: str | None = None) -> str:
         """Agent 路由用的人设摘要：宿主限制 context_text ≤1200 字，超出按上限截断。"""

@@ -2,6 +2,19 @@
 
 BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，旧项目、旧截图、旧构建包与旧分支不保留。
 
+## 2026-12-31
+
+### 第 12 轮：全仓清理、配置模块化与文档对齐
+
+- **配置解析全部下沉到 `bigrobot_*_core/config.py`**：7 个插件统一提供 `as_bool`/`as_int`（persona/guard/webguard 另含 `as_float` 与 JSON/正则解析），修复布尔被当成数字、`NaN/Inf` 穿透、范围钳制不一致等问题；`main.py` 只负责把解析后的 `*Config` 绑定到属性；每个插件新增「配置解析 + manifest 默认值一致性」测试（+11 项）。
+- **修正 manifest 与代码默认值漂移**：`bigrobot-emotes` 的 `split_max_parts` 2 → 3（与代码/README 一致）；`bigrobot-webguard` 的 `max_bytes` 5000000 → 2000000（与代码安全默认/README 一致）。
+- **relations 清旧**：移除生产不再使用的旧 system 提示词注入入口 `inject_into_messages` 及 `PRIVATE_MARKER`；移除不在 manifest 中的隐藏配置 `history_api_url`/`history_api_token` 与硬编码 `/opt/example/napcat/...` 目录，新增可见配置 `onebot_config_dir`（仍兼容 `BIGROBOT_ONEBOT_CONFIG_DIR`，两者皆空时返回明确错误）；删除未用 store 辅助方法。版本 0.0.9 → **0.0.10**。
+- **emotes 清旧**：移除部署专用的梗图提示词与同义词（川大/看小熊/对称/缺德笑等），提示词改为基于实际收藏库标签；移除不再存在的 `/emote import` 文档、mface 旧描述与私有素材数量；版本 0.0.10 → **0.0.11**。
+- **其它死代码清理**：persona 移除未调用旧钩子 `tail_reminder_block`；actions 移除未用 `audit_counts`/`count_kinds`；guard 统计默认值抽出 `DEFAULT_STATS` 复用；`main.py`/README 版本与测试数同步。
+- **文档全量对齐**：guard README 补 `sensitive_guard_enabled`/`sensitive_reply`/`filter_leak_reply`/`extra_sensitive_patterns`、修正 `timeout_fallback_enabled` 默认为关、删除「还没搬的」过期表格并改「相关插件分工」；webguard README 补 `search_enabled`/`search_results` 与 `search_web`；relations README 修正注入位置与配置表；persona/actions/tools/clients/根中英文 README 版本、测试数、更新记录全部同步。
+- **版本**：persona 0.1.6 / guard 0.0.19 / actions 0.0.13 / emotes 0.0.11 / relations 0.0.10 / webguard 0.0.7 / tools 0.0.4。
+- **验证**：全量 `pytest` **451 passed**（persona 82 / guard 105 / actions 75 / emotes 60 / relations 40 / webguard 81 / tools 8），基线 440 只增不降；7 插件 `ruff` F/E9/B 全过；`lbp build` 7 个 `.lbpkg` 全部成功；桌面端 `node --test` 10 项通过（本轮未改客户端，无新增截图）。
+
 ## 2026-12-30
 
 ### 第 11 轮续作（actions 审批详情 + 离线校验 CLI）

@@ -446,3 +446,34 @@ def test_on_installation_revoked_cancels_pending_part_tasks():
         assert sent == []
 
     asyncio.run(main())
+
+
+def test_config_module_and_manifest_defaults_match():
+    from pathlib import Path
+
+    import yaml
+
+    from bigrobot_emotes_core.config import as_bool, as_float, as_int, load_config
+
+    cfg = load_config({"split_max_parts": "99", "auto_laugh_prob": "nan", "emote_dir": "  /tmp/e  ", "render_enabled": "off"})
+    assert cfg.split_max_parts == 5 and cfg.auto_laugh_prob == 0.28
+    assert cfg.emote_dir == "/tmp/e" and cfg.render_enabled is False
+    assert as_bool(1, False) is True and as_int(True, 3) == 3 and as_float("0.5", 0.0, 0.0, 1.0) == 0.5
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    defaults = {c["name"]: c.get("default") for c in manifest["spec"]["config"]}
+    base = load_config({})
+    assert defaults == {
+        "render_enabled": base.render_enabled,
+        "prompt_hint_enabled": base.prompt_hint_enabled,
+        "tool_enabled": base.tool_enabled,
+        "split_enabled": base.split_enabled,
+        "split_max_chars": base.split_max_chars,
+        "split_max_parts": base.split_max_parts,
+        "split_interval_s": base.split_interval_s,
+        "auto_laugh_enabled": base.auto_laugh_enabled,
+        "auto_laugh_prob": base.auto_laugh_prob,
+        "emote_dir": base.emote_dir,
+        "max_emotes": base.max_emotes,
+    }

@@ -231,9 +231,6 @@ class RelationsStore:
         scope_id = _s(scope_id)
         return f"group_{scope_id}" if is_group else f"person_{scope_id}"
 
-    def is_group_skey(self, skey: str) -> bool:
-        return _s(skey).startswith("group_")
-
     def scope_and_uid_from_skey(self, skey: str) -> tuple[str, str]:
         """从 session_name 推导 (scope_id, user_id)；未知成员时 uid 为空。"""
         skey = _s(skey)
@@ -602,44 +599,6 @@ class RelationsStore:
         else:
             lines.append("印象：还没记，可用 /印象 加 <一句> 添加")
         lines.append("改自己的：/印象 加 <一句>｜/印象 外号 <外号>｜/印象 删 <序号>｜/印象 清空")
-        return "\n".join(lines)
-
-    def format_member_admin(self, scope_id, query: str) -> str:
-        m = self.find_member(scope_id, query)
-        if m is None:
-            return f"本群没找到「{query}」的印象卡。"
-        lines = [f"群昵称：{m.get('name') or '未知'}（QQ {m.get('user_id')}）"]
-        timeline = self._timeline_line(m)
-        if timeline:
-            lines.append(timeline)
-        if m.get("aliases"):
-            lines.append(f"外号：{'、'.join(m['aliases'])}")
-        notes = m.get("notes") or []
-        if notes:
-            lines.append("印象：")
-            for i, n in enumerate(notes, 1):
-                lines.append(f"{i}. {n}")
-        else:
-            lines.append("印象：暂无")
-        return "\n".join(lines)
-
-    def format_group_admin(self, group_id) -> str:
-        gid = _s(group_id)
-        g = self.groups.get(gid) or {}
-        name = g.get("name") or gid
-        notes = g.get("notes") or []
-        lines = [f"群：{name}（{gid}）"]
-        if notes:
-            for i, n in enumerate(notes, 1):
-                lines.append(f"{i}. {n}")
-        else:
-            lines.append("群备注：暂无（管理员可用 /印象 群加 <内容> 添加）")
-        members = [
-            m for m in self.members.values()
-            if str(m.get("scope_id")) == gid and (m.get("notes") or m.get("aliases"))
-        ]
-        members.sort(key=lambda m: m.get("updated", 0), reverse=True)
-        lines.append(f"有印象的群友：{len(members)} 人（/印象 名单 查看）")
         return "\n".join(lines)
 
     def format_member_list(self, scope_id, limit: int = 25) -> str:

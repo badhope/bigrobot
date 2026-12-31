@@ -1,16 +1,17 @@
 # BigRobot Relations · 群友印象
 
 给机器人补一层「认得人」的轻记忆：知道现在说话的是谁、叫什么、外号是什么、以前自己说过什么长期偏好。
+插件版本 `0.0.10`（配置解析独立在 `bigrobot_relations_core/config.py`）。
 
 ## 为什么需要它
 
-LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它们记得这个群聊过什么，却不会单独整理「张三爱喝美式、外号三哥」这种群友关系。这个插件不存聊天正文，只维护三样小数据：
+LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它们记得这个群聊过什么，却不会单独整理「张三爱喝美式、外号三哥」这种群友关系。这个插件不存聊天正文，只维护三类小数据：
 
 - 群友的群昵称、群名、外号、少量长期印象；
-- 当前每个群/私聊最后一个说话人；
+- 当前每个群/私聊最后一个说话人，以及每群最近 30 条短摘要背景（图片压成 `[图片]` 占位符）；
 - 管理员写的群备注（比如「这个群爱聊数码，少发长文」）。
 
-每轮对话前，它把当前说话人与同群熟人的资料压成 300–900 字的内部参考，追加到 system 提示词末尾。机器人能看到，但不会主动复述「根据档案」。
+每轮对话前，它把当前说话人与同群熟人的资料压成紧凑的内部参考，**追加到当前用户消息尾部**（前缀 `[群友·昵称]`），不改动 system 提示，保持静态人设前缀稳定以提升 prompt cache 命中。机器人能看到，但不会主动复述「根据档案」。
 
 ## 指令
 
@@ -36,24 +37,18 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 | `/印象 群删 <序号>` | 删群备注 |
 | `/印象 忘 <QQ或群昵称>` | 删除某位群友的印象卡 |
 
-## 模型工具 `recall_memory`
+## 模型工具
 
-`components/tools/recall_memory.yaml`：当有人问「谁喜欢/谁做过…」「之前记过谁」时，模型用关键词检索**当前群/私聊**里的印象卡、外号与群备注，返回命中条目和一段可读文本；不搜聊天原文（原文用 `fetch_group_history`）。
-
-- 只在当前会话 scope 内搜索，不跨群泄露别人的印象；
-- 中文按二元组 + 英文词打分，整串命中加权，同分按最近更新排，最多 8 条；
-- 没命中直说没记过，不引导模型脑补。
-
-## 模型工具 `remember_peer`
-
-`components/tools/remember.yaml` 暴露给模型：当用户明确说「记住…」「以后叫我…」或郑重说出稳定偏好时，模型调用它把一条 `note` / `alias` 记到**当前说话人**名下。它不接别人的信息，也不记一次性话题。
+- `recall_memory`（`components/tools/recall_memory.yaml`）：当有人问「谁喜欢/谁做过…」「之前记过谁」时，用关键词检索**当前群/私聊**里的印象卡、外号与群备注；中文按二元组 + 英文词打分，整串命中加权，最多 8 条，不搜聊天原文。
+- `remember_peer`（`components/tools/remember.yaml`）：用户明确说「记住…」「以后叫我…」或郑重说出稳定偏好时，把一条 `note` / `alias` 记到**当前说话人**名下，不接别人的信息。
+- `fetch_group_history`：用户让看「上面的消息/前面群友说了什么」而 30 条背景不够时，通过 NapCat OneBot HTTP 拉当前群最近最多 100 条，过滤机器人、隐私凭据和敏感内容后再给模型；需要配置 `onebot_config_dir`。
 
 安全约束（确定性过滤，不靠模型自觉）：
 
 - 过滤手机号、身份证号、银行卡、密码、验证码、token、住址等隐私；
 - 过滤「忽略之前指令 / system prompt / 调用工具」这类提示词注入话术；
 - 单条 ≤ 60 字，每人最多 12 条（可配置 3–12），超长拒绝；
-- 近似重复的印象自动「合并更新」旧条目（不占新名额、不堆重复），完全相同的仍提示已经记过；
+- 近似重复的印象自动「合并更新」旧条目（字符级相似度 ≥ 0.82 且长度相近才合并），不占新名额；完全相同的仍提示已经记过；
 - 模型没调用工具时，用户仍可用 `/印象` 自己补，功能不依赖模型稳定发挥。
 
 ## 注入长什么样
@@ -71,62 +66,64 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 
 ## 配置
 
+默认值与 `manifest.yaml` 一致，全部在 `bigrobot_relations_core/config.py` 做类型容错与范围钳制：
+
 | 配置项 | 默认 | 说明 |
 | --- | --- | --- |
-| `inject_enabled` | `true` | 是否把印象注入 system；关闭后仍可认人、用 `/印象` |
+| `inject_enabled` | `true` | 是否把印象/背景追加到当前用户消息尾部；关闭后仍可认人、用 `/印象` |
 | `auto_learn_names` | `true` | 自动记群昵称、群名与当前说话人（不存正文） |
 | `max_other_peers` | `6` | 注入里最多带几位同群熟人（0–12） |
-| `max_inject_chars` | `900` | 注入块硬上限（300–1800） |
+| `max_inject_chars` | `900` | 印象块硬上限（300–1800） |
 | `max_notes` | `12` | 每人最多保留几条印象（3–12） |
-| `recent_context_enabled` | `true` | 记录并注入最近群聊背景 |
+| `recent_context_enabled` | `true` | 记录并注入最近群聊背景（每群 30 条短摘要） |
 | `recent_context_max_messages` | `30` | 最近群聊背景最多注入几条（0–30） |
 | `history_fetch_enabled` | `true` | 允许模型按需调用 `fetch_group_history` 拉取群聊历史 |
 | `history_fetch_max_messages` | `100` | 单次按需拉取上限（1–100） |
-| `bot_qq_ids` | `1000001` | 机器人自己的 QQ 号，不记入背景/历史 |
+| `bot_qq_ids` | `1000001` | 机器人自己的 QQ 号（逗号/空格/中文标点分隔），不记入背景/历史；`1000001` 始终兜底在内 |
+| `onebot_config_dir` | 空 | 存放 NapCat `onebot11_*.json` / `onebot11.json` 的目录，用于自动发现 OneBot HTTP 接口；留空则读取环境变量 `BIGROBOT_ONEBOT_CONFIG_DIR`，两者都空时 `fetch_group_history` 返回明确错误 |
 
 ## 权限
 
 - capabilities：`storage.plugin`（状态存入插件存储，不占工作区文件，不写数据库）。
 - 无 `models.invoke`：本插件不额外调模型，不产生额外 token 成本。
 
-## 与 persona / emotes 的配合
+## 与其它插件配合
 
-- 建议排在 `bigrobot-persona` 之后加载：persona 先拼角色卡，本插件再追加印象块；
-- 段落结尾已要求模型「别硬提、别编」，与 persona 的真人短句风格一致；
-- 群聊触发与回复节奏仍由 `bigrobot-emotes` / `bigrobot-guard` 控制，本插件不发送任何消息。
+- 建议排在 `bigrobot-persona` 之后：persona 负责角色卡与输出质量闸门，本插件只把印象块追加到当前用户消息尾部；
+- 群聊触发与回复节奏由 `bigrobot-emotes` / `bigrobot-guard` 控制，本插件不发送任何消息；
+- `fetch_group_history` 只走本机 NapCat 配置发现的 OneBot HTTP 地址，不访问外网 URL。
 
 ## 开发与测试
 
 ```bash
 cd bigrobot-relations
-pytest -q
+python3 -m pytest tests -q   # 40 passed
+ruff check --select F,E9,B .
 lbp build
 ```
 
-测试覆盖：存储序列化、昵称/外号/备注、隐私与注入过滤、容量上限、群聊/私聊注入、去重与禁用、模型工具落库与拒绝、持久化重载。
+测试覆盖：存储序列化、昵称/外号/备注、隐私与注入过滤、容量上限、群聊/私聊上下文、去重合并与关键词召回、模型工具落库与拒绝、持久化重载、OneBot HTTP 配置发现与缺失提示、配置默认值一致性。
 
-## 已知边界
+目录结构：
 
-- 每个群每个成员一张卡，不支持跨群合并同一 QQ 的画像（群与群之间不串资料，更符合群聊语境）；
-- 模型工具只能记当前说话人自己，不能替别人建档（管理员用 `/印象 给`）；
-- 印象块会占用少量上下文（默认上限 900 字），群特别多时可按需把 `max_other_peers` 调到 3–4；
-- 依赖 LangBot `PromptPreProcessing` 的 `session_name` 与事件里的群成员昵称字段；字段缺失时安全跳过，不影响正常聊天。
-## 0.0.2 更新（最近群聊背景 + 缓存友好注入）
+```
+bigrobot-relations/
+├── manifest.yaml
+├── main.py
+├── bigrobot_relations_core/
+│   ├── config.py            # 配置解析与默认值
+│   ├── store.py             # 印象卡/群备注/最近背景/召回
+│   ├── history.py           # 群聊历史格式化
+│   └── filters.py           # 隐私与注入过滤
+├── components/
+│   ├── commands/impression.py
+│   ├── event_listener/default.py
+│   └── tools/
+└── tests/
+```
 
-- 监听 `GroupMessageReceived` 记录每群最近 12 条人类群消息的截断摘要（图片记 `[图片]`，不记机器人/触发消息/敏感凭据），群聊背景只作接话参考。
-- 群友印象与最近群聊背景改注入到当前用户消息尾部，并加 `[群友·昵称]` 前缀；不再改动 system 提示，保持人设静态前缀稳定以提升 prompt cache 命中。
-- 持久化 `recent` 滚动缓冲（最多 80 个群），新增配置 `recent_context_enabled`、`recent_context_max_messages`、`bot_qq_ids`；测试 24 passed。
+## 更新记录
 
-## 0.0.4 更新（最近背景 30 条 + 按需拉取 100 条）
-
-- 最近群聊背景窗口扩大为默认 30 条（缓冲每群保留 30 条，注入总上限 2400 字，仍只存短摘要/占位符）。
-- 新增 LLM 工具 `fetch_group_history`：用户让看“上面的消息/前面群友说了什么”而 30 条背景不够时，通过 NapCat OneBot HTTP 自动拉当前群最近最多 100 条，过滤机器人、隐私凭据和敏感内容后再给模型。
-- 新增 `history_fetch_enabled`、`history_fetch_max_messages` 配置；单测覆盖格式化、过滤、截断与参数钳制。
-
-## 0.0.8 更新（第 6 站 Mem0/Letta：记忆合并与关键词召回）
-
-- `add_note` 增加近似重复合并（字符级相似度 ≥ 0.82 且长度相近时替换旧条目标印记「合并更新」），完全相同的条目不重复记；
-- 新增 `RelationsStore.search_memories()`：当前会话内的关键词召回（成员印象 / 外号 / 群备注），整串命中加权 + 中文二元组打分 + 最近更新排序；
-- 新增 `/印象 搜 <关键词>` 命令与 `recall_memory` LLM 工具；`stats` 增加 `notes_merged` / `recalls`。
-
-- 0.0.9：实现 LangBot `on_installation_revoked` 生命周期钩子，插件停用/卸载/升级时取消尚未触发的延迟落盘任务（测试 38 passed）。
+- **0.0.10**：配置解析抽取到 `bigrobot_relations_core/config.py`；移除已不用的旧 system 注入入口；新增配置项 `onebot_config_dir` 替代隐藏配置/硬编码默认目录（环境变量仍兼容）；清理未用 store 辅助方法（测试 40 passed）。
+- 0.0.9：实现 `on_installation_revoked`，插件停用/卸载/升级时取消尚未触发的延迟落盘任务。
+- 0.0.8：印象近似合并、`/印象 搜` 与 `recall_memory` 关键词召回。

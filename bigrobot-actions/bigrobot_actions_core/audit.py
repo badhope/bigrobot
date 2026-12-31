@@ -230,12 +230,6 @@ class AuditChain:
             })
         return out
 
-    def count_kinds(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for entry in self.entries:
-            counts[entry.get("kind", "?")] = counts.get(entry.get("kind", "?"), 0) + 1
-        return counts
-
     def export_state(self) -> dict:
         return {
             "max_entries": self.max_entries,

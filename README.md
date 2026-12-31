@@ -31,13 +31,13 @@ BigRobot 是一个面向群聊场景的开源 AI Agent 安全运行平台。它�
 | 角色人设与质量闸门 | `bigrobot-persona/` | 角色卡注入、识图、回复质量规则、角色守卫、可选 LLM 重写/重生成（`gate_max_rounds` 1-3 轮）、评测 harness |
 | 群聊护栏 | `bigrobot-guard/` | 入口防刷/忙碌锁、提示词注入与敏感输入护栏（归一化/隐藏字符/上下文膨胀）、输出泄露与 PII 脱敏拦截、同群串行拟人节流、循环护栏 |
 | 表情与梗图 | `bigrobot-emotes/` | QQ 表情渲染、可配置表情包库与 `[表情包:关键词]` 标记、拟人分段发送 |
-| 群友印象 | `bigrobot-relations/` | 认人/外号/备注记忆、相似印象合并与关键词召回（`/印象 搜`、`recall_memory` 工具）、最近群聊背景、按需拉取历史 |
-| 动作风控 | `bigrobot-actions/` | 动作风险分级、审批、哈希链审计、群名片同步（可选） |
+| 群友印象 | `bigrobot-relations/` | 认人/外号/备注记忆、相似印象合并与关键词召回（`/印象 搜`、`recall_memory` 工具）、最近群聊背景、按需拉取历史（`onebot_config_dir`） |
+| 动作风控 | `bigrobot-actions/` | 动作风险分级、审批（`/actions show` 单条详情）、哈希链审计与离线导出校验脚本、群名片同步（可选） |
 | 日常工具 | `bigrobot-tools/` | 当前时间、天气、计算、单位换算 |
 | 安全抓取 | `bigrobot-webguard/` | SSRF 防护（公网 IP 固定连接防 DNS rebinding）下的网页/文本/PDF/Word 读取（Markdown 结构输出）与搜索 |
 | 控制台主题模板 | `frontend-theme/` | 可复用的 Signal Desk 控制台视觉系统（亮/暗 token + 静态演示页），不含真实品牌与数据 |
 
-各插件的详细配置见对应目录下的 `README.md`。
+各插件的详细配置见对应目录下的 `README.md`。7 个插件的配置解析都独立在各自 `bigrobot_*_core/config.py`，默认值与 `manifest.yaml` 有单元测试对齐。
 
 ## 快速开始
 
@@ -101,15 +101,17 @@ README.en.md           English README
 
 ## 开发与验证
 
-最近一次本地验证（2026-12-30）：
+最近一次本地验证（2026-12-31）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 436 项通过（persona 80 / guard 103 / actions 70 / emotes 59 / relations 38 / webguard 80 / tools 6）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 451 项通过（persona 82 / guard 105 / actions 75 / emotes 60 / relations 40 / webguard 81 / tools 8）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
 - 控制台主题模板与桌面连接页：Headless Chromium 截图自查通过（亮/暗主题、桌面设置页 1280×820 无溢出）。
 - 桌面端：`node --test clients/desktop/test/lib.test.cjs` 10 项通过，`node --check main.cjs / lib.cjs` 通过。
 - Android：`ShellUtilsTest` 31 项 JVM 断言（本轮未改 Android 代码；当前环境无 javac/ECJ，未重跑）。
 
 ## 更新记录
 
+- **2026-12-31**：全仓清理与配置模块化：7 个插件新增 `core/config.py`（类型容错、NaN/布尔防护、范围钳制，配置解析与宿主解耦）；修正 `emotes`/`webguard` manifest 默认值漂移；relations 移除旧 system 注入入口、隐藏配置与硬编码 NapCat 目录，新增 `onebot_config_dir`；清理 emotes 私有提示词/旧同义词、guard/persona/actions/relations 死代码；全部插件 README 对齐当前命令与默认值（测试 440 → **451 passed**）。
+- **2026-12-30**：actions 新增 `/actions show <ID>` 审批详情与 `scripts/verify_audit_export.py` 离线校验脚本（测试 436 → 440 passed）。
 - **2026-12-30**：完成 10 站借鉴学习与加固：persona 质量闸门多轮重写（`gate_max_rounds` 1-3）、Agent 上下文人设摘要；guard 归一化/隐藏字符/上下文膨胀/PII 护栏与同群串行节流；relations 相似印象合并与关键词召回（`/印象 搜`、`recall_memory`）；actions 审批人校验、批量拒绝、审计链结构校验与 Merkle 指纹/包含证明；emotes 冷却扩张；webguard DNS 固定连接防 rebinding、HTML/DOCX Markdown 结构输出；插件 `on_installation_revoked` 后台任务清理；桌面端开机自启动与 `Ctrl+W` 隐藏；7 个插件 `pytest` 374 → 436 passed，`lbp build` 全部通过。
 - **2026-12-27**：项目定位统一为「面向群聊场景的开源 AI Agent 安全运行平台」；README 重做品牌头、目录跳转、中英文切换与通用模板界面预览；新增 `README.en.md` 与 `docs/screenshots/`。
 - **2026-12-27**：壳客户端升级到 v1.2.0（命名环境档案、配置导入导出、健康监控退避、Android 下载与溢出菜单等）。

@@ -25,7 +25,15 @@ if _PLUGIN_ROOT not in sys.path:
 from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
-from bigrobot_guard_core.guardrail import compile_extra
+from bigrobot_guard_core.config import (
+    DEFAULT_BLOAT_REPLY,
+    DEFAULT_FILTER_LEAK_REPLY,
+    DEFAULT_INJECTION_REPLY,
+    DEFAULT_OUTPUT_GUARD_REPLY,
+    DEFAULT_SENSITIVE_REPLY,
+    DEFAULT_TIMEOUT_FALLBACK_REPLY,
+    load_config,
+)
 from bigrobot_guard_core.entry_guard import EntryGuard
 from bigrobot_guard_core.loop_guard import LoopGuard, reason_label
 from bigrobot_guard_core.throttle import (
@@ -40,45 +48,6 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_guard_state_v1"
 
-DEFAULT_INJECTION_REPLY = "这个话题就到此为止吧。有别的想聊的，随时开口。"
-DEFAULT_OUTPUT_GUARD_REPLY = "这个话题先聊到这吧。"
-DEFAULT_SENSITIVE_REPLY = "这话题不在今天的发布会议程里，跳过。换点能聊的，聊吃的、聊技术、聊乐子都行。"
-DEFAULT_FILTER_LEAK_REPLY = "这题被风控拦了，换个问法。"
-DEFAULT_BLOAT_REPLY = "这条消息有点长，精简一下再发一次？"
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_float(value, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_int(value, default: int) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _parse_owner_ids(raw) -> set[str]:
-    if not raw:
-        return set()
-    return {x.strip() for x in re.split(r"[\s,;，；]+", str(raw)) if x.strip()}
-
-
 def _fmt_duration(seconds: float) -> str:
     s = int(max(0, seconds))
     if s >= 3600:
@@ -86,6 +55,24 @@ def _fmt_duration(seconds: float) -> str:
     if s >= 60:
         return f"{s // 60} 分 {s % 60} 秒"
     return f"{s} 秒"
+
+
+DEFAULT_STATS: dict[str, int] = {
+    "loop_muted": 0,
+    "injection_blocked": 0,
+    "hidden_text_blocked": 0,
+    "bloat_blocked": 0,
+    "pii_masked": 0,
+    "output_blocked": 0,
+    "sensitive_blocked": 0,
+    "filter_leak_blocked": 0,
+    "hourly_cap_dropped": 0,
+    "bot_blocked": 0,
+    "flood_dropped": 0,
+    "fast_reply_muted": 0,
+    "busy_dropped": 0,
+    "timeout_fallback": 0,
+}
 
 
 class BigRobotGuardPlugin(BasePlugin):
@@ -100,22 +87,7 @@ class BigRobotGuardPlugin(BasePlugin):
             hourly_cap=DEFAULT_GROUP_HOURLY_CAP,
         )
         self.rng = random.random
-        self.stats: dict[str, int] = {
-            "loop_muted": 0,
-            "injection_blocked": 0,
-            "hidden_text_blocked": 0,
-            "bloat_blocked": 0,
-            "pii_masked": 0,
-            "output_blocked": 0,
-            "sensitive_blocked": 0,
-            "filter_leak_blocked": 0,
-            "hourly_cap_dropped": 0,
-            "bot_blocked": 0,
-            "flood_dropped": 0,
-            "fast_reply_muted": 0,
-            "busy_dropped": 0,
-            "timeout_fallback": 0,
-        }
+        self.stats: dict[str, int] = dict(DEFAULT_STATS)
         self._state_loaded = False
         self._storage_failed = False
 
@@ -132,7 +104,7 @@ class BigRobotGuardPlugin(BasePlugin):
         self.busy_cooldown_s = 1.0
         self.timeout_fallback_enabled = False
         self.timeout_fallback_s = 25.0
-        self.timeout_fallback_reply = "卡了一下，你再说一遍？"
+        self.timeout_fallback_reply = DEFAULT_TIMEOUT_FALLBACK_REPLY
         self.pending_notice_enabled = True
         self._busy_until: dict[str, float] = {}
         self._busy_seq: dict[str, int] = {}
@@ -181,57 +153,49 @@ class BigRobotGuardPlugin(BasePlugin):
     # ------------------------------------------------------------------ config
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
+        cfg = load_config(self.get_config())
 
-        self.loop_guard_enabled = _as_bool(cfg.get("loop_guard_enabled"), True)
-        mute_minutes = _as_float(cfg.get("loop_mute_minutes"), 30.0)
-        self.loop_guard.set_mute_seconds(max(1.0, mute_minutes) * 60.0)
-        self.owner_ids = _parse_owner_ids(cfg.get("owner_ids"))
+        self.loop_guard_enabled = cfg.loop_guard_enabled
+        self.loop_guard.set_mute_seconds(cfg.loop_mute_minutes * 60.0)
+        self.owner_ids = set(cfg.owner_ids)
 
         # 入口闸门：机器人名单 / 群内短时防刷 / 超速回球（机器人互聊入口熔断）
-        self.entry_guard_enabled = _as_bool(cfg.get("entry_guard_enabled"), True)
-        self.self_qq_id = str(cfg.get("self_qq_id") or "").strip()
-        self.bot_qq_ids = _parse_owner_ids(cfg.get("bot_qq_ids"))
-        self.entry_guard.window_s = max(1.0, _as_float(cfg.get("burst_window_s"), 10.0))
-        self.entry_guard.max_triggers = max(1, _as_int(cfg.get("burst_max_triggers"), 3))
-        self.fast_reply_guard_enabled = _as_bool(cfg.get("fast_reply_guard_enabled"), True)
-        self.fast_reply_window_s = max(0.2, _as_float(cfg.get("fast_reply_window_s"), 3.0))
-        self.busy_guard_enabled = _as_bool(cfg.get("busy_guard_enabled"), True)
-        self.busy_timeout_s = max(5.0, _as_float(cfg.get("busy_timeout_s"), 60.0))
-        self.busy_cooldown_s = max(0.0, _as_float(cfg.get("busy_cooldown_s"), 1.0))
-        self.timeout_fallback_enabled = _as_bool(cfg.get("timeout_fallback_enabled"), False)
-        self.timeout_fallback_s = max(0.05, _as_float(cfg.get("timeout_fallback_s"), 25.0))
-        self.timeout_fallback_reply = str(cfg.get("timeout_fallback_reply") or "卡了一下，你再说一遍？").strip() or "卡了一下，你再说一遍？"
-        self.pending_notice_enabled = _as_bool(cfg.get("pending_notice_enabled"), True)
+        self.entry_guard_enabled = cfg.entry_guard_enabled
+        self.self_qq_id = cfg.self_qq_id
+        self.bot_qq_ids = set(cfg.bot_qq_ids)
+        self.entry_guard.window_s = cfg.burst_window_s
+        self.entry_guard.max_triggers = cfg.burst_max_triggers
+        self.fast_reply_guard_enabled = cfg.fast_reply_guard_enabled
+        self.fast_reply_window_s = cfg.fast_reply_window_s
+        self.busy_guard_enabled = cfg.busy_guard_enabled
+        self.busy_timeout_s = cfg.busy_timeout_s
+        self.busy_cooldown_s = cfg.busy_cooldown_s
+        self.timeout_fallback_enabled = cfg.timeout_fallback_enabled
+        self.timeout_fallback_s = cfg.timeout_fallback_s
+        self.timeout_fallback_reply = cfg.timeout_fallback_reply
+        self.pending_notice_enabled = cfg.pending_notice_enabled
 
-        self.humanize_enabled = _as_bool(cfg.get("humanize_enabled"), True)
-        self.typing_cps = max(1.0, _as_float(cfg.get("typing_cps"), DEFAULT_TYPING_CPS))
-        self.delay_cap = max(0.0, _as_float(cfg.get("delay_cap_s"), DEFAULT_DELAY_CAP))
-        self.throttle.min_gap = max(0.0, _as_float(cfg.get("group_min_gap_s"), DEFAULT_GROUP_MIN_GAP))
-        self.throttle.cap = max(0, _as_int(cfg.get("group_hourly_cap"), DEFAULT_GROUP_HOURLY_CAP))
+        self.humanize_enabled = cfg.humanize_enabled
+        self.typing_cps = cfg.typing_cps
+        self.delay_cap = cfg.delay_cap_s
+        self.throttle.min_gap = cfg.group_min_gap_s
+        self.throttle.cap = cfg.group_hourly_cap
 
-        self.injection_guard_enabled = _as_bool(cfg.get("injection_guard_enabled"), True)
-        self.injection_reply = str(cfg.get("injection_reply") or DEFAULT_INJECTION_REPLY)
-        self.output_guard_enabled = _as_bool(cfg.get("output_guard_enabled"), True)
-        self.output_guard_reply = str(cfg.get("output_guard_reply") or DEFAULT_OUTPUT_GUARD_REPLY)
-        self.sensitive_guard_enabled = _as_bool(cfg.get("sensitive_guard_enabled"), True)
-        self.sensitive_reply = str(cfg.get("sensitive_reply") or DEFAULT_SENSITIVE_REPLY)
-        self.filter_leak_reply = str(cfg.get("filter_leak_reply") or DEFAULT_FILTER_LEAK_REPLY)
-        self.extra_sensitive_patterns = compile_extra(
-            str(cfg.get("extra_sensitive_patterns") or "").splitlines()
-        )
-
-        self.extra_injection_patterns = compile_extra(
-            str(cfg.get("extra_injection_patterns") or "").splitlines()
-        )
-        self.extra_output_patterns = compile_extra(
-            str(cfg.get("extra_output_patterns") or "").splitlines()
-        )
-        self.bloat_guard_enabled = _as_bool(cfg.get("bloat_guard_enabled"), True)
-        self.bloat_max_chars = max(200, _as_int(cfg.get("bloat_max_chars"), 4000))
-        self.bloat_min_chars = max(20, _as_int(cfg.get("bloat_min_chars"), 120))
-        self.bloat_reply = str(cfg.get("bloat_reply") or DEFAULT_BLOAT_REPLY)
-        self.pii_guard_enabled = _as_bool(cfg.get("pii_guard_enabled"), True)
+        self.injection_guard_enabled = cfg.injection_guard_enabled
+        self.injection_reply = cfg.injection_reply
+        self.output_guard_enabled = cfg.output_guard_enabled
+        self.output_guard_reply = cfg.output_guard_reply
+        self.sensitive_guard_enabled = cfg.sensitive_guard_enabled
+        self.sensitive_reply = cfg.sensitive_reply
+        self.filter_leak_reply = cfg.filter_leak_reply
+        self.extra_sensitive_patterns = list(cfg.extra_sensitive_patterns)
+        self.extra_injection_patterns = list(cfg.extra_injection_patterns)
+        self.extra_output_patterns = list(cfg.extra_output_patterns)
+        self.bloat_guard_enabled = cfg.bloat_guard_enabled
+        self.bloat_max_chars = cfg.bloat_max_chars
+        self.bloat_min_chars = cfg.bloat_min_chars
+        self.bloat_reply = cfg.bloat_reply
+        self.pii_guard_enabled = cfg.pii_guard_enabled
 
     async def ensure_ready(self) -> None:
         """事件处理入口统一调用：刷新配置 + 首次读插件存储。"""
@@ -466,19 +430,4 @@ class BigRobotGuardPlugin(BasePlugin):
 
     def reset_throttle(self) -> None:
         self.throttle.reset()
-        self.stats = {
-            "loop_muted": 0,
-            "injection_blocked": 0,
-            "hidden_text_blocked": 0,
-            "bloat_blocked": 0,
-            "pii_masked": 0,
-            "output_blocked": 0,
-            "sensitive_blocked": 0,
-            "filter_leak_blocked": 0,
-            "hourly_cap_dropped": 0,
-            "bot_blocked": 0,
-            "flood_dropped": 0,
-            "fast_reply_muted": 0,
-            "busy_dropped": 0,
-            "timeout_fallback": 0,
-        }
+        self.stats = dict(DEFAULT_STATS)

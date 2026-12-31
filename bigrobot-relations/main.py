@@ -28,8 +28,8 @@ if _PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, _PLUGIN_ROOT)
 
 from langbot_plugin.api.definition.plugin import BasePlugin
-from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
+from bigrobot_relations_core.config import as_int, load_config
 from bigrobot_relations_core.history import (
     HISTORY_LIMIT_MAX,
     format_history_messages,
@@ -47,26 +47,6 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_relations_state_v1"
 RELATIONS_MARKER = "【群友印象｜内部参考"
-PRIVATE_MARKER = "【私聊印象｜内部参考"
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_int(value, default: int) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
 
 
 def _session_identity(session) -> tuple[str, str, bool]:
@@ -104,12 +84,7 @@ class BigRobotRelationsPlugin(BasePlugin):
         self.recent_context_max_messages = MAX_RECENT_MESSAGES
         self.history_fetch_enabled = True
         self.history_fetch_max_messages = HISTORY_LIMIT_MAX
-        self.history_api_url = ""
-        self.history_api_token = ""
-        self.onebot_config_dir = os.environ.get(
-            "BIGROBOT_ONEBOT_CONFIG_DIR",
-            "/opt/example/napcat/rootfs/app/napcat/config",
-        )
+        self.onebot_config_dir = os.environ.get("BIGROBOT_ONEBOT_CONFIG_DIR", "").strip()
         self.bot_ids: set[str] = {"1000001"}
 
     # ------------------------------------------------------------------ lifecycle
@@ -129,29 +104,19 @@ class BigRobotRelationsPlugin(BasePlugin):
                 pass
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.inject_enabled = _as_bool(cfg.get("inject_enabled"), True)
-        self.auto_learn_names = _as_bool(cfg.get("auto_learn_names"), True)
-        self.max_other_peers = max(0, min(12, _as_int(cfg.get("max_other_peers"), 6)))
-        self.max_inject_chars = max(300, min(1800, _as_int(cfg.get("max_inject_chars"), MAX_INJECT_CHARS)))
-        self.max_notes = max(3, min(MAX_NOTES, _as_int(cfg.get("max_notes"), MAX_NOTES)))
-        self.recent_context_enabled = _as_bool(cfg.get("recent_context_enabled"), True)
-        self.recent_context_max_messages = max(
-            0, min(MAX_RECENT_MESSAGES, _as_int(cfg.get("recent_context_max_messages"), MAX_RECENT_MESSAGES))
-        )
-        self.history_fetch_enabled = _as_bool(cfg.get("history_fetch_enabled"), True)
-        self.history_fetch_max_messages = max(
-            1, min(HISTORY_LIMIT_MAX, _as_int(cfg.get("history_fetch_max_messages"), HISTORY_LIMIT_MAX))
-        )
-        self.history_api_url = str(cfg.get("history_api_url") or "").strip()
-        self.history_api_token = str(cfg.get("history_api_token") or "").strip()
-        raw_dir = str(cfg.get("onebot_config_dir") or "").strip()
-        if raw_dir:
-            self.onebot_config_dir = raw_dir
-        raw_bots = str(cfg.get("bot_qq_ids") or "1000001")
-        self.bot_ids = {x.strip() for x in raw_bots.replace("，", ",").split(",") if x.strip()}
-        if "1000001" not in self.bot_ids:
-            self.bot_ids.add("1000001")
+        env_dir = os.environ.get("BIGROBOT_ONEBOT_CONFIG_DIR", "").strip()
+        cfg = load_config(self.get_config(), env_dir)
+        self.inject_enabled = cfg.inject_enabled
+        self.auto_learn_names = cfg.auto_learn_names
+        self.max_other_peers = cfg.max_other_peers
+        self.max_inject_chars = cfg.max_inject_chars
+        self.max_notes = cfg.max_notes
+        self.recent_context_enabled = cfg.recent_context_enabled
+        self.recent_context_max_messages = cfg.recent_context_max_messages
+        self.history_fetch_enabled = cfg.history_fetch_enabled
+        self.history_fetch_max_messages = cfg.history_fetch_max_messages
+        self.onebot_config_dir = cfg.onebot_config_dir
+        self.bot_ids = set(cfg.bot_ids)
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -215,9 +180,6 @@ class BigRobotRelationsPlugin(BasePlugin):
 
     # ------------------------------------------------------------------ events
 
-    async def ensure_loaded(self) -> None:
-        await self.ensure_ready()
-
     def record_group_message(self, group_id, user_id, name: str, group_name: str = "") -> None:
         gid, uid = _s(group_id), _s(user_id)
         if not gid or not uid:
@@ -269,33 +231,6 @@ class BigRobotRelationsPlugin(BasePlugin):
             self.store.remember_member(scope, uid, name)
             self.store.note_seen(scope, uid)
         self.store.set_last_speaker(scope, uid, name)
-
-    def inject_into_messages(self, messages: list, skey: str | None = None) -> bool:
-        self.sync_config()
-        if not self.inject_enabled or not messages or not skey:
-            return False
-        block = self.store.build_injection(
-            skey, max_other=self.max_other_peers, max_chars=self.max_inject_chars
-        )
-        if not block:
-            return False
-        for msg in messages:
-            if getattr(msg, "role", "") == "system" and isinstance(getattr(msg, "content", None), str):
-                if RELATIONS_MARKER in msg.content or PRIVATE_MARKER in msg.content:
-                    return False
-        target = None
-        for msg in reversed(messages):
-            if getattr(msg, "role", "") == "system" and isinstance(getattr(msg, "content", None), str):
-                target = msg
-                break
-        if target is None:
-            messages.insert(0, provider_message.Message(role="system", content=block))
-        else:
-            base = target.content.rstrip()
-            target.content = (base + "\n\n" + block) if base else block
-        self.store.stats["injected"] = self.store.stats.get("injected", 0) + 1
-        self._touch()
-        return True
 
     # ------------------------------------------------------------------ command operations
 
@@ -406,8 +341,10 @@ class BigRobotRelationsPlugin(BasePlugin):
     # ------------------------------------------------------------------ on-demand history
 
     def _resolve_onebot_http(self) -> tuple[str, str]:
-        if self.history_api_url:
-            return self.history_api_url.rstrip("/"), self.history_api_token
+        if not self.onebot_config_dir:
+            raise RuntimeError(
+                "未配置 NapCat 配置目录：请在插件配置 onebot_config_dir 或设置环境变量 BIGROBOT_ONEBOT_CONFIG_DIR"
+            )
         patterns = [
             os.path.join(self.onebot_config_dir, f"onebot11_{bid}.json") for bid in sorted(self.bot_ids)
         ] + [
@@ -432,7 +369,7 @@ class BigRobotRelationsPlugin(BasePlugin):
                     host = str(srv.get("host") or "127.0.0.1").strip()
                     if host in ("0.0.0.0", "::", "[::]"):
                         host = "127.0.0.1"
-                    port = _as_int(srv.get("port"), 3000)
+                    port = as_int(srv.get("port"), 3000)
                     if port <= 0:
                         continue
                     return f"http://{host}:{port}", str(srv.get("token") or "")
@@ -483,7 +420,7 @@ class BigRobotRelationsPlugin(BasePlugin):
         gid = _s(group_id)
         if not gid.isdigit():
             return json.dumps({"ok": False, "error": "只能在群聊里拉取群消息"}, ensure_ascii=False)
-        n = _as_int(count, self.history_fetch_max_messages)
+        n = as_int(count, self.history_fetch_max_messages)
         n = max(1, min(self.history_fetch_max_messages, n))
         try:
             result = await asyncio.to_thread(self._fetch_group_history_sync, gid, n)

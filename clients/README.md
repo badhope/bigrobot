@@ -52,6 +52,6 @@ export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 jav
 
 ## 测试
 
-- `desktop/test/lib.test.cjs`：9 项，覆盖地址规范化、环境档案上限与改名、导入导出字段白名单、健康退避、错误分类、`/healthz` 探测与非 BigRobot 200/5xx 区分；共 10 项（含 `launchAtLogin` 持久化与导入导出白名单）。
+- `desktop/test/lib.test.cjs`：10 项，覆盖地址规范化、环境档案上限与改名、导入导出字段白名单、健康退避、错误分类、`/healthz` 探测与非 BigRobot 200/5xx 区分，以及 `launchAtLogin` 严格布尔持久化与导入导出白名单。
 - `desktop/test/electron-smoke.cjs`：需要 Playwright 与打包后的桌面可执行文件，通过环境变量 `PLAYWRIGHT_MODULE` 指定 Playwright 模块路径；走通设置页 → 环境命名 → 测试连接 → 控制台 → 断线离线页 → 重连。
 - `android/test/ShellUtilsTest.java` + `test/run_tests.sh`：31 项 JVM 断言（URL 规范化/host/健康响应/文件名清洗/MIME 扩展名）。

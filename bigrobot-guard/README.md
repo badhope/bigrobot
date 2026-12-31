@@ -6,14 +6,14 @@
 2. **拟人发送节流** —— 打字延迟 + 群聊随机最小间隔 + 每小时上限，别秒回、别刷屏。
 3. **注入 / 泄露护栏** —— 输入拦越狱提示词（含引用原文、Unicode 绕过、上下文膨胀），输出拦 system prompt / API Key 泄露并给手机号/身份证/邮箱/银行卡做 PII 脱敏。
 
-版本 `0.0.16`，要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
+版本 `0.0.19`（配置解析独立在 `bigrobot_guard_core/config.py`），要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
 唯一申请的权限是 `storage.plugin`，用来把静默表存进插件存储、重启后继续生效。
 
 ---
 
 ## 安装
 
-**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.16.lbpkg`。
+**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.19.lbpkg`。
 
 **方式 B**：把整个 `bigrobot-guard/` 目录放进 LangBot 的 `plugins/` 下，重启容器，在 WebUI 里启用。
 
@@ -36,7 +36,7 @@
 | `busy_guard_enabled` | 开 | 群忙闸门：同一群同时只放行一条触发回复 |
 | `busy_timeout_s` | 60 | 等不到回复完成事件时，超时自动释放群忙标记 |
 | `busy_cooldown_s` | 1 | 回复完成后短暂保持忙碌，挡住贴脸追来的第二条 |
-| `timeout_fallback_enabled` | 开 | 超时兜底：放行后迟迟等不到回复事件时主动回一句兜底话并释放群忙 |
+| `timeout_fallback_enabled` | 关 | 超时兜底：放行后迟迟等不到回复事件时主动回一句兜底话并释放群忙 |
 | `timeout_fallback_s` | 25 | 超时兜底触发秒数 |
 | `timeout_fallback_reply` | 卡了一下，你再说一遍？ | 超时兜底句，走原事件 reply 发出 |
 | `pending_notice_enabled` | 开 | 群忙期间被丢弃的触发把对方昵称记入挂单，当前正常回复末尾口语补一句“后面点名的某某别急，一个一个来”；风控/泄露兜底回复不拼接，挂单留到下次正常回复 |
@@ -47,6 +47,10 @@
 | `group_hourly_cap` | 18 | 每群每小时最多回复条数；`0` = 不限；超限的回复**静默丢弃** |
 | `injection_guard_enabled` | 开 | 输入侧注入护栏 |
 | `injection_reply` | 见 manifest | 命中注入拦截时回给用户的话 |
+| `sensitive_guard_enabled` | 开 | 输入侧硬敏感词兜底：命中后回 `sensitive_reply`，计入 `sensitive_blocked` |
+| `sensitive_reply` | 见 manifest | 命中硬敏感词时回给用户的话 |
+| `filter_leak_reply` | 见 manifest | 输出侧命中平台英文风控/过滤报错时的替换话术，计入 `filter_leak_blocked` |
+| `extra_sensitive_patterns` | 空 | 每行一条正则，追加到硬敏感词规则（不区分大小写，坏正则跳过） |
 | `bloat_guard_enabled` | 开 | 输入侧上下文膨胀拦截（超长/低熵/重复填充的长消息直接打回，不进 LLM） |
 | `bloat_max_chars` | 4000 | 单条消息长度上限；超过按膨胀拦截（最小 200） |
 | `bloat_min_chars` | 120 | 只有达到这个长度才做熵/重复率/单字符连段检查（最小 20） |
@@ -68,7 +72,7 @@
 
 | 判据 | 条件（均为群聊） | 原因码 |
 |---|---|---|
-| 超速回球 | 同一对象在我们回复后 `fast_reply_window_s`（默认 3 秒）内再次 @/引用我们；第一次放行，连续第二次立刻静默（旧版要等到 12 条） | `fast_reply_loop` |
+| 超速回球 | 同一对象在我们回复后 `fast_reply_window_s`（默认 3 秒）内再次 @/引用我们；第一次放行，连续第二次立刻静默 | `fast_reply_loop` |
 | 道别复读 | 15 分钟内 ≥4 条收尾语（晚安/睡了/下线/装死…），其中 ≥3 条在回我们，平均间隔 <150s；看不到引用时放宽为 ≥6 条且平均间隔 <120s | `closing_loop` |
 | 回声复读 | 连续 3 条与我们的上一句 bigram 包含率 ≥0.35 | `echo_loop` |
 | 问题连发 | 10 分钟内 ≥6 条疑问句且平均间隔 <30s；或 ≥10 条且平均间隔 <60s | `question_flood` |
@@ -137,20 +141,21 @@
 ## 开发与验证
 
 ```bash
-# 单测（100 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
+# 单测（105 条，覆盖三道护栏 + EventListener 集成 + /guard 命令）
 cd bigrobot-guard && python3 -m pytest tests -q
 
 # 打包
-lbp build   # → dist/badhope-bigrobot-guard-0.0.16.lbpkg
+lbp build   # → dist/badhope-bigrobot-guard-0.0.19.lbpkg
 ```
 
 目录结构：
 
 ```
 bigrobot-guard/
-├── manifest.yaml                 # 插件元数据、14 项配置、组件注册、storage.plugin 权限
+├── manifest.yaml                 # 插件元数据、37 项配置、组件注册、storage.plugin 权限
 ├── main.py                       # BigRobotGuardPlugin：配置同步、状态存取、/guard 所需方法
 ├── bigrobot_guard_core/          # 纯逻辑（与 LangBot 无关，可单独复用）
+│   ├── config.py                 # 配置解析/钳制/额外正则编译（与宿主无关，可单测）
 │   ├── loop_guard.py             # 循环护栏 6 判据 + 静默/升级/状态导出
 │   ├── invisible_text.py         # 不可见字符 / 同形字归一化（挡 Unicode 绕过）
 │   ├── throttle.py               # send_delay + GroupThrottle
@@ -159,21 +164,22 @@ bigrobot-guard/
 │   ├── event_listener/default.py # 接 5 个消息事件
 │   └── commands/guard.py         # /guard 命令
 ├── assets/icon.svg
-└── tests/                        # 67 条 pytest
+└── tests/                        # 105 条 pytest
 ```
 
 ---
 
-## 还没搬的（后续可选）
+## 相关插件分工
 
-| 候选 | 原位置 | 价值 |
-|---|---|---|
-| 2 动作风险分级 + 审批 + 审计哈希链 | `core/actions/`、`store.py` | LLM 管群（踢人/禁言）时加保险；LangBot 有 PluginPages 可做审批台 |
-| 3 输出质量闸门 | `core/quality.py`、`ensemble.py`、`character_guard.py` | 回复质检、改写、人设守住 |
-| 5 QQ 表情 + 梗图库 | `gateway/humanize.py` FACES 表、`core/tools.py` | 贴表情、发梗图，群聊更像人 |
-| 7 15 张结构化角色卡 | `core/data/characters/*.json`、`personas.py` | 若想沿用「零」等原人设 |
-| 8 人设评测脚本 | `scripts/persona_eval.py` 等 | 改人设前先跑基准 |
-| 9 SSRF 安全抓取 | `core/url_guard.py` | 若给 bot 加联网抓取 Tool |
+原 BigRobot 里其余能力已经拆到同仓库的独立 LangBot 插件，本插件不再列「待搬」项：
+
+| 能力 | 对应插件 |
+|---|---|
+| 动作风险分级、审批、审计哈希链 | `bigrobot-actions` |
+| 输出质量闸门、角色卡与多轮重写 | `bigrobot-persona` |
+| QQ 表情、梗图库与拟人分段 | `bigrobot-emotes` |
+| 群友印象、最近群聊背景与按需拉历史 | `bigrobot-relations` |
+| SSRF 安全抓取与 Markdown 正文提取 | `bigrobot-webguard` |
 
 ---
 
@@ -181,4 +187,6 @@ MIT License · 移植自 [badhope/bigrobot](https://github.com/badhope/bigrobot)
 
 ## 生命周期
 
-- 0.0.17：实现 `on_installation_revoked`，插件停用/卸载/升级时取消超时兜底看门狗任务并清空忙碌态/待发提示，避免卸载后还往群里发消息；0.0.18 给拟人节流加同群异步锁（`_pace_reply` 覆盖 wait/delay/record），修复延迟 sleep 期间并发回复抢跑（测试 103 passed）。
+- 0.0.19：配置解析/钳制抽取到 `bigrobot_guard_core/config.py`（`GuardConfig`），统一默认值与 manifest 一致性测试，清理 README 中的旧配置与过期 backlog（测试 105 passed）。
+- 0.0.18：给拟人节流加同群异步锁（`_pace_reply` 覆盖 wait/delay/record），修复延迟 sleep 期间并发回复抢跑。
+- 0.0.17：实现 `on_installation_revoked`，插件停用/卸载/升级时取消超时兜底看门狗任务并清空忙碌态/待发提示，避免卸载后还往群里发消息。

@@ -17,31 +17,12 @@ if _PLUGIN_ROOT not in sys.path:
 from langbot_plugin.api.definition.plugin import BasePlugin
 
 from bigrobot_tools_core.calc import calculate
+from bigrobot_tools_core.config import load_config
 from bigrobot_tools_core.timeutil import current_time
 from bigrobot_tools_core.units import convert_units
 from bigrobot_tools_core.weather import fetch_weather
 
 logger = logging.getLogger(__name__)
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_float(value, default: float, lo: float, hi: float) -> float:
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, n))
 
 
 class BigRobotToolsPlugin(BasePlugin):
@@ -55,10 +36,10 @@ class BigRobotToolsPlugin(BasePlugin):
         self.sync_config()
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.weather_enabled = _as_bool(cfg.get("weather_enabled"), True)
-        self.default_timezone = str(cfg.get("default_timezone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
-        self.timeout_s = _as_float(cfg.get("timeout_s"), 12.0, 3.0, 30.0)
+        cfg = load_config(self.get_config())
+        self.weather_enabled = cfg.weather_enabled
+        self.default_timezone = cfg.default_timezone
+        self.timeout_s = cfg.timeout_s
 
     async def ensure_ready(self) -> None:
         self.sync_config()

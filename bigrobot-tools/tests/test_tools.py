@@ -68,3 +68,41 @@ def test_weather_label():
     assert weather_label(0) == "晴"
     assert weather_label(95) == "雷阵雨"
     assert "天气代码" in weather_label(999)
+
+
+def test_config_module_parses_and_clamps_values():
+    from bigrobot_tools_core.config import as_bool, as_float, as_int, load_config
+
+    cfg = load_config({
+        "weather_enabled": "off",
+        "default_timezone": "  UTC  ",
+        "timeout_s": "999",
+    })
+    assert cfg.weather_enabled is False
+    assert cfg.default_timezone == "UTC"
+    assert cfg.timeout_s == 30.0
+    defaults = load_config(None)
+    assert defaults.weather_enabled is True and defaults.default_timezone == "Asia/Shanghai"
+    assert load_config({"timeout_s": "nan"}).timeout_s == 12.0
+    assert load_config({"timeout_s": True}).timeout_s == 12.0
+    assert as_bool(1, False) is True and as_bool("maybe", True) is True
+    assert as_int("7.9", 0, 1, 5) == 5 and as_int(True, 9) == 9
+    assert as_float("-1", 0.0, 0.0, 1.0) == 0.0
+
+
+def test_manifest_config_defaults_match_code():
+    from pathlib import Path
+
+    import yaml
+
+    from bigrobot_tools_core.config import load_config
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    defaults = {c["name"]: c.get("default") for c in manifest["spec"]["config"]}
+    cfg = load_config({})
+    assert defaults == {
+        "weather_enabled": cfg.weather_enabled,
+        "default_timezone": cfg.default_timezone,
+        "timeout_s": cfg.timeout_s,
+    }

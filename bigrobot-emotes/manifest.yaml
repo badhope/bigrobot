@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-emotes
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.10
+  version: 0.0.11
   description:
     en_US: 'QQ faces, emoji and meme library ported from BigRobot: renders [表情:name] / emoji / markdown into native Face and Plain components, picks real memes from a saved library via [表情包:keyword], splits long replies into human-like bursts, and exposes a search tool to the model.'
     zh_Hans: '从 BigRobot 移植的 QQ 表情与梗图库：把 [表情:名] / emoji / markdown 渲染成原生 QQ 表情组件，[表情包:关键词] 从收藏库挑真图发送，长回复拟人分段，并给模型提供梗图检索工具。'
@@ -81,7 +81,7 @@ spec:
       description:
         en_US: 'Upper bound of bubbles per reply; remaining text is merged into the last part so nothing is lost (1-5).'
         zh_Hans: '一条回复最多拆成几条；超过的部分全部并入最后一条，绝不丢内容（1-5）。'
-      default: 2
+      default: 3
       required: false
     - name: split_interval_s
       type: float

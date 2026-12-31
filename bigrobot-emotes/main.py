@@ -25,40 +25,13 @@ from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 from bigrobot_emotes_core.chain import build_chains
+from bigrobot_emotes_core.config import load_config
 from bigrobot_emotes_core.emote_lib import EmoteLib
 
 logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_emotes_state_v1"
 DEFAULT_STATS = {"rendered": 0, "faces": 0, "images": 0, "emote_rounds": 0, "split_extra": 0}
-
-
-def _as_bool(value, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        s = value.strip().lower()
-        if s in ("0", "false", "no", "off", ""):
-            return False
-        if s in ("1", "true", "yes", "on"):
-            return True
-    return default
-
-
-def _as_int(value, default: int, lo: int, hi: int) -> int:
-    try:
-        n = int(float(value))
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, n))
-
-
-def _as_float(value, default: float, lo: float, hi: float) -> float:
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return default
-    return max(lo, min(hi, n))
 
 
 class BigRobotEmotesPlugin(BasePlugin):
@@ -98,19 +71,19 @@ class BigRobotEmotesPlugin(BasePlugin):
             await asyncio.gather(*tasks, return_exceptions=True)
 
     def sync_config(self) -> None:
-        cfg = self.get_config() or {}
-        self.tool_enabled = _as_bool(cfg.get("tool_enabled"), True)
-        self.render_enabled = _as_bool(cfg.get("render_enabled"), True)
-        self.prompt_hint_enabled = _as_bool(cfg.get("prompt_hint_enabled"), True)
-        self.split_enabled = _as_bool(cfg.get("split_enabled"), True)
-        self.split_max_chars = _as_int(cfg.get("split_max_chars"), 90, 20, 500)
-        self.split_max_parts = _as_int(cfg.get("split_max_parts"), 3, 1, 5)
-        self.split_interval_s = _as_float(cfg.get("split_interval_s"), 1.2, 0.0, 10.0)
-        self.auto_laugh_enabled = _as_bool(cfg.get("auto_laugh_enabled"), True)
-        self.auto_laugh_prob = _as_float(cfg.get("auto_laugh_prob"), 0.28, 0.0, 1.0)
-        self.emote_dir = str(cfg.get("emote_dir") or "").strip()
+        cfg = load_config(self.get_config())
+        self.tool_enabled = cfg.tool_enabled
+        self.render_enabled = cfg.render_enabled
+        self.prompt_hint_enabled = cfg.prompt_hint_enabled
+        self.split_enabled = cfg.split_enabled
+        self.split_max_chars = cfg.split_max_chars
+        self.split_max_parts = cfg.split_max_parts
+        self.split_interval_s = cfg.split_interval_s
+        self.auto_laugh_enabled = cfg.auto_laugh_enabled
+        self.auto_laugh_prob = cfg.auto_laugh_prob
+        self.emote_dir = cfg.emote_dir
         self.library.base_dir = self.emote_dir
-        self.library.max_items = _as_int(cfg.get("max_emotes"), 120, 1, 300)
+        self.library.max_items = cfg.max_emotes
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -344,9 +317,8 @@ class BigRobotEmotesPlugin(BasePlugin):
             "合适再偶尔配一张捧腹大笑表情包图，大约每 3-4 条日常闲聊一次，别每条都发，也别老撞同一张；"
             "对方明确要表情包或接梗特别贴切时再配；"
             "想发时在句尾写 [表情包:捧腹大笑]（系统会随机挑一张捧腹大笑表情包图，不用先查工具）；"
-            "看对方破防可写 [表情包:你已急哭]，聊学校/川大/学历写 [表情包:川大]，抽象笑到变形写 [表情包:对称]，"
-            "看到离谱内容笑出声写 [表情包:看小熊]、[表情包:狂笑]、[表情包:缺德笑]、[表情包:幸灾乐祸]、[表情包:憋笑]；"
-            "也可用：嘲讽、无语、滑稽、流汗黄豆、狗头保命、熊猫头；"
+            "也可按收藏库标签使用常见情绪词：狂笑、憋笑、幸灾乐祸、嘲讽、无语、滑稽、流汗黄豆、狗头保命、熊猫头；"
+            "以 /emote list 里实际标签为准，没把握的表情名不要用；"
             "注意发的是大笑，别发错图；正常技术/医疗/求助长答不要强行配。"
             "不要输出 markdown 星号/井号、不要写 CQ 码、不要贴图片路径；没把握的表情名不要用。"
         )

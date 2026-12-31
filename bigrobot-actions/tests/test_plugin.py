@@ -423,3 +423,34 @@ def test_command_show_denied_reason_and_expired_status():
     assert "已过期" in expired and "approval.expired" in expired
     assert plugin.service.approvals[r2["approval_id"]]["status"] == "expired"
     assert "待审批" in _cmd_run(cmd, "show", [r1["approval_id"]]) or True
+
+
+def test_config_module_and_manifest_defaults_match():
+    from pathlib import Path
+
+    import yaml
+
+    from bigrobot_actions_core.config import as_bool, as_int, load_config
+
+    cfg = load_config({"approval_ttl_s": 1, "max_audit_entries": "abc", "group_card_name": "  ", "tool_enabled": "no"})
+    assert cfg.approval_ttl_s == 15 and cfg.max_audit_entries == 2000
+    assert cfg.group_card_name == "BigRobot" and cfg.tool_enabled is False
+    assert as_bool(1, False) is True and as_int(True, 9) == 9
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    defaults = {c["name"]: c.get("default") for c in manifest["spec"]["config"]}
+    base = load_config({})
+    assert defaults["tool_enabled"] == base.tool_enabled
+    assert defaults["approval_ttl_s"] == base.approval_ttl_s
+    assert defaults["max_audit_entries"] == base.max_audit_entries
+    assert defaults["auto_sync_group_card"] == base.auto_sync_group_card
+    assert defaults["group_card_name"] == base.group_card_name
+    # 策略项由 authz.policy_from_config 解析，默认值同样要与 manifest 对齐
+    from bigrobot_actions_core.authz import policy_from_config
+    policy = policy_from_config({})
+    assert defaults["deployment_tier"] == policy.deployment_tier
+    assert defaults["allow_tier3"] == policy.allow_tier3
+    assert defaults["authorized_qq"] == ""
+    assert defaults["t1_allowlist"] == "send_message"
+    assert defaults["l2_enabled"] == policy.l2_enabled
