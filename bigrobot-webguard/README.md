@@ -1,7 +1,7 @@
 # bigrobot-webguard — SSRF 安全网页抓取
 
 从 BigRobot 的 `core/url_guard.py` 与抓取工具边界移植、按 LangBot 插件形态重写的安全抓取插件
-（v0.0.10，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
+（v0.0.11，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
 
 ## 拦住什么
 
@@ -18,15 +18,15 @@
 - **响应体**：流式读取、硬上限 `max_bytes`（超出截断并标记）；只接受文本类内容
   （`text/*`、`application/xhtml+xml`、`application/xml`、`application/json`）；HTTP ≥400 直接报错。
 - **正文抽取**：`trafilatura` 提正文、`lxml` 解析标题与 HTML 文本（畸形 HTML 不再靠正则硬洗）；RSS / Atom 用 `defusedxml` 解析；
-  编码按 charset → utf-8 → gb18030 兜底；PDF（pypdf）与 DOCX（python-docx）可读；
+  编码按 BOM → HTTP charset → charset-normalizer（候选 utf-8/gb18030/big5）检测；PDF（pypdf）与 DOCX（python-docx）可读；
   **Markdown 结构输出**（默认开）：网页保留标题/列表/加粗/表格，DOCX 标题转 `#`、列表转 `-`/`1.`、表格转管道表（学自 MarkItDown/Trafilatura 的 Markdown 结构化思路）；
   按 `max_chars` 截断；超时/网络错误兜底返回错误，不抛异常。
 
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-webguard-0.0.10.lbpkg
-pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx
+lbp install dist/badhope-bigrobot-webguard-0.0.11.lbpkg
+pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx / charset-normalizer
 ```
 
 权限：无（不需要插件存储，也不调用宿主平台 API）。
@@ -78,16 +78,17 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 90 passed
+python -m pytest tests -q   # 93 passed
 lbp build
 ```
 
 覆盖：配置解析与 manifest 默认值、协议/userinfo/控制字符/畸形端口/超长 URL 拒绝、私有/回环/链路本地/多播/保留/IPv4-mapped/元数据地址判定、
 DNS 多 IP 任一非公网即拒、重定向逐跳校验与跳数上限、非法跳转协议、非文本 Content-Type、流式字节上限、
-HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底、DNS 固定连接（Host/SNI/换 IP 重试/逐跳重解析/内网解析拒绝）、HTML 与 DOCX 的 Markdown 结构输出、联网搜索（固定 IP + Host/SNI、换 IP 重试、重定向复查与内网拦截、RSS/Atom 解析、非 RSS/Atom/畸形 XML/超时/超大响应处理、危险结果协议过滤）、多 IP 连接超时总预算（均分/耗尽/重试共享）、搜索工具开关与 limit 钳制、插件配置与命令；extractors 文档类型识别/GB18030 解码/纯文本提取单测。
+HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底、DNS 固定连接（Host/SNI/换 IP 重试/逐跳重解析/内网解析拒绝）、HTML 与 DOCX 的 Markdown 结构输出、联网搜索（固定 IP + Host/SNI、换 IP 重试、重定向复查与内网拦截、RSS/Atom 解析、非 RSS/Atom/畸形 XML/超时/超大响应处理、危险结果协议过滤）、多 IP 连接超时总预算（均分/耗尽/重试共享）、搜索工具开关与 limit 钳制、插件配置与命令；extractors 文档类型识别/UTF-8 BOM/UTF-16/meta charset/GB18030/Big5 解码/纯文本提取单测。
 
 ## 更新记录
 
+- **0.0.11**：`_decode` 改用 `charset-normalizer` 检测（候选 utf-8/gb18030/big5）并补 BOM 剥离，不再手写编码回退；`_verify_option` 改用标准库 `ssl.get_default_verify_paths()` 获取平台 CA 路径；新增 3 项单测，测试 90 → 93 passed。
 - **0.0.10**：把 HTML/DOCX/PDF/纯文本正文与编码提取拆到 `bigrobot_webguard_core/extractors.py`（`fetcher` 保留原名导出兼容），`fetcher.py` 只留网络抓取/搜索；新增 2 项 extractors 模块单测，测试 88 → 90 passed。
 
 ## 已知边界

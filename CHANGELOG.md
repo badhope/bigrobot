@@ -4,6 +4,18 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 18 轮：全量扫描与手写实现替换（严格 JSON / 内置 fetch / charset-normalizer / ssl 默认 CA）
+
+- **全量扫描结果**：`bandit -r`（排除 tests/eval/dist）16 条全为 LOW 或误报型 MEDIUM（`relations` `"0.0.0.0"` 字符串比较 B104、受限拼装的 OneBot `urlopen` B310；`try/except/pass`、非密码 `random` 均为有意兜底）；`vulture --min-confidence 70` 只报 LangBot SDK 回调未用形参（不能删）；扩展 ruff 仅风格/复杂度提示与 3 处循环变量复用（非缺陷）。人工复核发现并修复下述真实问题。
+- **Android `ShellUtils.isHealthPayload`（真实缺陷 + 替换手写解析器）**：原手写扫描器会误放行 `{"x":garbage,"code":0}`、`{"x":, "code":0}`、`{"x":[}],"code":0}`、尾随文本、单引号键、`{"code":-0}` 等非法 JSON。引入 **`minimal-json 0.9.5`**（MIT，`clients/android/libs/minimal-json-0.9.5.jar`，附来源与 SHA-256）做顶层对象/`code` 数字且原样为 `0` 的严格校验；`build_apk.sh` 接入编译 classpath 与 d8 输入，`run_tests.sh` 接入测试 classpath；`ShellUtilsTest` 58 → **66 checks**。
+- **桌面客户端（1.2.3/123 → 1.2.4/124）**：
+  - `lib.cjs::sameOrigin` 修复不透明源 bug：`file:`/`about:`/`data:` 的 `origin` 均为 `"null"`，原先互判同源；现在显式拒绝 `origin === 'null'`，并补 3 组断言。
+  - `probeServer` 去掉手写 `http/https` 请求、socket 定时器与事件编排，改用 Node/Electron 内置 `fetch` + `AbortController` + 流式 `getReader()`，保留 4096 字节超长截断、总时限与中文错误分类（新增 undici `cause` 解包与 `AbortError`/`UND_ERR_*_TIMEOUT` 映射）；原有 7 项探测测试全过。
+- **webguard 0.0.10 → 0.0.11**：`extractors._decode` 改为 BOM → HTTP charset → `charset-normalizer`（候选 `utf_8/gb18030/big5`）解码，修复 UTF-8 BOM 泄漏与仅 `<meta charset>` 页面识别，`requirements.txt` 增补 `charset-normalizer>=3.3`；`_verify_option` 改用标准库 `ssl.get_default_verify_paths()`；新增 3 项测试，90 → **93 passed**。
+- **tools 0.0.5 → 0.0.6**：`weather._verify_option` 同样改用 `ssl.get_default_verify_paths()`，补 2 项 CA 回退测试；15 → **17 passed**。
+- **验证**：7 插件 `pytest` **486 passed**（89+106+77+61+43+93+17）；`ruff F/E9/B`、`compileall` 全过；桌面 `node --test test/*.test.cjs` **16 passed**；Android `ShellUtilsTest` **66 checks passed**（ECJ + minimal-json）；重新无头截图并查看桌面设置页 v1.2.4（亮/暗主题重跑），`docs/screenshots/client-setup.png` 同步。
+- **遗留边界**：当前环境无 Android SDK，`build_apk.sh` 的 javac/ECJ + d8 接入 minimal-json 的路径未实际产出 APK，需有 SDK 环境补构建与真机冒烟；`electron-smoke.cjs` 仍需 Playwright + 打包产物未运行。
+
 ### 第 17 轮：Android blob 桥接一次性令牌加固（客户端 1.2.3 / Android 123）
 
 - **问题**：`addJavascriptInterface` 暴露的 `BigRobotAndroid.saveBase64(name, mime, base64)` 只校验顶级页面 `webView.getUrl()` 同源；同页第三方 iframe 仍可直接调用桥接口保存文件/刷提示。第 15–16 轮记录为架构级遗留。

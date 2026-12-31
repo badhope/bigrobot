@@ -1,6 +1,6 @@
 # bigrobot-tools
 
-BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.5，插件名 `badhope/bigrobot-tools`），给机器人补上几项轻量能力：
+BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.6，插件名 `badhope/bigrobot-tools`），给机器人补上几项轻量能力：
 
 | 工具 | 作用 | 实现 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ BigRobot（QQ 群聊机器人）的日常工具箱插件（v0.0.5，插件名 `b
 ## 安装
 
 ```bash
-lbp install dist/badhope-bigrobot-tools-0.0.5.lbpkg
+lbp install dist/badhope-bigrobot-tools-0.0.6.lbpkg
 pip install -r requirements.txt   # httpx / simpleeval / pint
 ```
 
@@ -32,7 +32,7 @@ pip install -r requirements.txt   # httpx / simpleeval / pint
 
 ```bash
 cd bigrobot-tools
-python3 -m pytest tests -q   # 15 passed
+python3 -m pytest tests -q   # 17 passed
 ruff check --select F,E9,B .
 lbp build
 ```
@@ -44,3 +44,9 @@ lbp build
 - `httpx`（天气查询）
 - `simpleeval`（计算器）
 - `pint`（单位换算）
+
+天气 HTTPS 证书优先采用标准库 `ssl.get_default_verify_paths()` 给出的系统 CA 路径（兼容插件 worker 裁掉环境变量）。
+
+## 更新记录
+
+- **0.0.6**：天气证书路径改用标准库 `ssl.get_default_verify_paths()`，补 2 项 CA 路径回退单测；测试 15 → 17 passed。

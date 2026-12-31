@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import ssl
 import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Optional
@@ -82,10 +83,13 @@ from .extractors import (
 
 def _verify_option() -> str | bool:
     """用系统 CA 包校验证书。LangBot 插件 worker 会裁掉环境变量（包括
-    SSL_CERT_FILE），导致默认 CA 路径不信任本机代理证书；这里显式回退到
-    操作系统信任库，不关闭 TLS 校验。"""
-    for path in (os.environ.get("SSL_CERT_FILE"), "/etc/ssl/certs/ca-certificates.crt",
-                 "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"):
+    SSL_CERT_FILE），导致默认 CA 路径不信任本机代理证书；这里优先采用
+    标准库 ssl.get_default_verify_paths() 的平台路径，再查常见 Linux 路径，
+    不关闭 TLS 校验。"""
+    defaults = ssl.get_default_verify_paths()
+    for path in (os.environ.get("SSL_CERT_FILE"), defaults.cafile, defaults.openssl_cafile,
+                 "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                 "/etc/ssl/cert.pem"):
         if path and os.path.isfile(path):
             return path
     return True

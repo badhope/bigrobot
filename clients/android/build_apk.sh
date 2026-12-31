@@ -8,9 +8,10 @@ BT="$ANDROID_HOME/build-tools/35.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
 OUT_DIR="${1:-$ROOT/../release}"
 BUILD_DIR="$ROOT/build"
-VERSION_NAME="1.2.3"
-VERSION_CODE="123"
+VERSION_NAME="1.2.4"
+VERSION_CODE="124"
 ECJ_JAR="${ECJ_JAR:-}"
+MINIMAL_JSON_JAR="$ROOT/libs/minimal-json-0.9.5.jar"
 
 : "${BIGROBOT_KS:?请设置 BIGROBOT_KS 指向签名 keystore（私有区，不入仓库）}"
 : "${BIGROBOT_KS_PASS:?请设置 BIGROBOT_KS_PASS}"
@@ -21,6 +22,7 @@ for t in aapt2 d8 zipalign apksigner; do
   [ -x "$BT/$t" ] || { echo "缺少 Android build-tools 工具：$BT/$t" >&2; exit 1; }
 done
 [ -f "$PLATFORM" ] || { echo "缺少 Android platform jar：$PLATFORM" >&2; exit 1; }
+[ -f "$MINIMAL_JSON_JAR" ] || { echo "缺少 Android 依赖：$MINIMAL_JSON_JAR" >&2; exit 1; }
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$OUT_DIR"
@@ -39,18 +41,19 @@ echo "[2/6] aapt2 link"
 echo "[3/6] compile java"
 if command -v javac >/dev/null 2>&1; then
   javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
-    -bootclasspath "$PLATFORM" -d "$BUILD_DIR/classes" \
+    -bootclasspath "$PLATFORM" -cp "$MINIMAL_JSON_JAR" -d "$BUILD_DIR/classes" \
     $(find "$ROOT/src" "$BUILD_DIR/gen" -name '*.java')
 else
   [ -n "$ECJ_JAR" ] && [ -f "$ECJ_JAR" ] || { echo "缺少 javac，且未设置有效的 ECJ_JAR" >&2; exit 1; }
-  java -jar "$ECJ_JAR" -source 8 -target 8 -bootclasspath "$PLATFORM" -encoding UTF-8 -nowarn \
+  java -jar "$ECJ_JAR" -source 8 -target 8 -bootclasspath "$PLATFORM" -cp "$MINIMAL_JSON_JAR" -encoding UTF-8 -nowarn \
     -d "$BUILD_DIR/classes" \
     $(find "$ROOT/src" "$BUILD_DIR/gen" -name '*.java')
 fi
 
 echo "[4/6] d8"
 "$BT/d8" --release --lib "$PLATFORM" --min-api 26 --output "$BUILD_DIR/dex" \
-  $(find "$BUILD_DIR/classes" -name '*.class')
+  $(find "$BUILD_DIR/classes" -name '*.class') \
+  "$MINIMAL_JSON_JAR"
 
 echo "[5/6] package + zipalign"
 ( cd "$BUILD_DIR/dex" && zip -qj ../base.apk classes.dex )

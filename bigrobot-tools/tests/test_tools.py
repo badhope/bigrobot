@@ -185,3 +185,29 @@ def test_weather_http_and_network_errors():
 
     r3 = asyncio.run(fetch_weather("杭州", transport=httpx.MockTransport(geocode_conn_error)))
     assert r3["ok"] is False and "连接失败" in r3["error"]
+
+
+def test_weather_verify_option_uses_ssl_default_ca_path(tmp_path, monkeypatch):
+    import ssl
+    from bigrobot_tools_core import weather
+
+    ca = tmp_path / "custom-ca.pem"
+    ca.write_text("dummy", encoding="utf-8")
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    from types import SimpleNamespace
+    monkeypatch.setattr(ssl, "get_default_verify_paths",
+                        lambda: SimpleNamespace(cafile=str(ca), openssl_cafile=""))
+    assert weather._verify_option() == str(ca)
+
+
+def test_weather_verify_option_returns_true_without_any_ca_file(monkeypatch):
+    import os
+    import ssl
+    from bigrobot_tools_core import weather
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    from types import SimpleNamespace
+    monkeypatch.setattr(ssl, "get_default_verify_paths",
+                        lambda: SimpleNamespace(cafile=None, openssl_cafile=""))
+    monkeypatch.setattr(os.path, "isfile", lambda _p: False)
+    assert weather._verify_option() is True

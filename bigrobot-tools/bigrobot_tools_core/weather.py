@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import ssl
 from datetime import date
 
 import httpx
@@ -29,8 +30,11 @@ def weather_label(code) -> str:
 
 
 def _verify_option():
-    for path in (os.environ.get("SSL_CERT_FILE"), "/etc/ssl/certs/ca-certificates.crt",
-                 "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"):
+    """优先系统 CA 路径（worker 可能裁掉 SSL_CERT_FILE），由标准库给出平台默认值。"""
+    defaults = ssl.get_default_verify_paths()
+    for path in (os.environ.get("SSL_CERT_FILE"), defaults.cafile, defaults.openssl_cafile,
+                 "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                 "/etc/ssl/cert.pem"):
         if path and os.path.isfile(path):
             return path
     return True

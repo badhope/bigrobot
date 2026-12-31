@@ -246,6 +246,16 @@ def test_verify_option_uses_existing_ca_file():
     assert opt is True or (isinstance(opt, str) and os.path.isfile(opt))
 
 
+def test_verify_option_prefers_ssl_default_ca_path(tmp_path, monkeypatch):
+    ca = tmp_path / "custom-ca.pem"
+    ca.write_text("dummy", encoding="utf-8")
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    from types import SimpleNamespace
+    monkeypatch.setattr(fetcher.ssl, "get_default_verify_paths",
+                        lambda: SimpleNamespace(cafile=str(ca), openssl_cafile=""))
+    assert fetcher._verify_option() == str(ca)
+
+
 def test_fetch_docx_extracts_paragraphs_and_tables():
     import io
     from docx import Document

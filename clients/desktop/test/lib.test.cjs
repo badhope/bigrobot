@@ -52,6 +52,10 @@ test('sameOrigin compares strict origins', () => {
   assert.equal(sameOrigin('http://a:5300/', 'https://a:5300/'), false);
   assert.equal(sameOrigin('http://a:5301/', 'http://a:5300/'), false);
   assert.equal(sameOrigin('not-a-url', 'http://a/'), false);
+  // file:/about:/data: 的 origin 都是不透明的 "null"，不能互判同源
+  assert.equal(sameOrigin('file:///a/setup.html', 'file:///b/setup.html'), false);
+  assert.equal(sameOrigin('about:blank', 'about:srcdoc'), false);
+  assert.equal(sameOrigin('data:text/plain,a', 'data:text/plain,b'), false);
 });
 
 test('loadConfig returns safe defaults and saveConfig keeps profiles normalized', () => {
@@ -156,6 +160,11 @@ test('describeProbeError maps common network failures to actionable Chinese text
   assert.match(describeProbeError({ code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }), /证书校验失败/);
   assert.match(describeProbeError({ code: 'CERT_HAS_EXPIRED' }), /证书校验失败/);
   assert.match(describeProbeError({ code: 'ECONNRESET' }), /重置/);
+  // fetch/undici 把底层错误包在 TypeError.cause 里
+  assert.match(describeProbeError(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })), /连接被拒绝/);
+  assert.match(describeProbeError(new TypeError('fetch failed', { cause: { code: 'CERT_HAS_EXPIRED' } })), /证书校验失败/);
+  assert.match(describeProbeError({ name: 'AbortError' }), /超时/);
+  assert.match(describeProbeError({ code: 'UND_ERR_CONNECT_TIMEOUT' }), /超时/);
 });
 
 test('probeServer recognizes BigRobot healthz response and reports latency', async () => {

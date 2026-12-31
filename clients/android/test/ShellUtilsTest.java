@@ -57,6 +57,14 @@ public class ShellUtilsTest {
         check(!ShellUtils.isHealthPayload("{\"nested\":{\"code\":0}}"), "health reject nested code");
         check(!ShellUtils.isHealthPayload("{\"code\":1,\"msg\":\"fail\"}"), "health code 1");
         check(!ShellUtils.isHealthPayload("{\"code\":0,}"), "health reject trailing comma");
+        check(!ShellUtils.isHealthPayload("{\"code\":0,\"x\":garbage}"), "health reject bare token");
+        check(!ShellUtils.isHealthPayload("{\"x\":, \"code\":0}"), "health reject missing value");
+        check(!ShellUtils.isHealthPayload("{\"x\":[}],\"code\":0}"), "health reject mismatched nesting");
+        check(!ShellUtils.isHealthPayload("{\"code\":0} trailing"), "health reject trailing text");
+        check(!ShellUtils.isHealthPayload("{'code':0}"), "health reject single quotes");
+        check(!ShellUtils.isHealthPayload("{\"code\":-0}"), "health reject negative zero");
+        check(!ShellUtils.isHealthPayload("{\"code\":0e0}"), "health reject exponent zero");
+        check(!ShellUtils.isHealthPayload("[0]"), "health reject array root");
         check(!ShellUtils.isHealthPayload("random 0 text"), "health false positive");
         check(!ShellUtils.isHealthPayload(null), "health null");
         eq(ShellUtils.extForMime("application/json"), ".json", "mime json");

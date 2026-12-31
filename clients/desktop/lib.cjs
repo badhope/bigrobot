@@ -2,8 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const http = require('node:http');
-const https = require('node:https');
 const { fileURLToPath } = require('node:url');
 
 const MAX_PROFILES = 8;
@@ -38,7 +36,11 @@ function consoleUrl(base) {
 
 function sameOrigin(a, b) {
   try {
-    return new URL(a).origin === new URL(b).origin;
+    const ua = new URL(a);
+    const ub = new URL(b);
+    // file:/about:/data: 等不透明源的 origin 都序列化为 "null"，不能互相判同源。
+    if (ua.origin === 'null' || ub.origin === 'null') return false;
+    return ua.origin === ub.origin;
   } catch {
     return false;
   }
@@ -159,12 +161,24 @@ function nextHealthDelay(failureCount) {
   return Math.min(BASE_HEALTH_INTERVAL_MS * Math.pow(2, n), MAX_HEALTH_INTERVAL_MS);
 }
 
+function _probeErrorDetail(err) {
+  let cur = err;
+  for (let i = 0; cur && i < 4; i += 1) {
+    if (cur.code || cur.name === 'AbortError' || cur.name === 'TimeoutError') return cur;
+    cur = cur.cause;
+  }
+  return err;
+}
+
 function describeProbeError(err) {
-  const code = err && err.code ? err.code : '';
-  const message = err && err.message ? String(err.message) : '';
+  const detail = _probeErrorDetail(err);
+  const code = detail && detail.code ? String(detail.code) : '';
+  const name = detail && detail.name ? String(detail.name) : '';
+  const message = detail && detail.message ? String(detail.message) : '';
+  if (name === 'AbortError' || name === 'TimeoutError' || message === 'timeout') return '连接超时，请检查网络或服务状态';
   if (code === 'ECONNREFUSED') return '连接被拒绝：服务未启动，或本地端口转发未开启';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '域名解析失败，请检查地址或 DNS';
-  if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT' || message === 'timeout') return '连接超时，请检查网络或服务状态';
+  if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') return '连接超时，请检查网络或服务状态';
   if (code === 'ECONNRESET' || code === 'EPIPE') return '连接被服务器重置，请检查反向代理或服务日志';
   if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return '网络不可达，请检查当前网络或服务器地址';
   if (
@@ -182,7 +196,7 @@ function describeProbeError(err) {
 
 const MAX_PROBE_BODY_BYTES = 4096;
 
-/** 探测 /healthz；超时（总时长 + 空闲）、超长响应与网络异常都变成可读结果，不抛异常。 */
+/** 探测 /healthz；基于 Node/Electron 内置 fetch（undici），超时、超长响应与网络异常都变成可读结果，不抛异常。 */
 function probeServer(base, timeoutMs = 5000) {
   const timeout = Math.max(1000, Math.min(Number(timeoutMs) || 5000, 15000));
   return new Promise((resolve) => {
@@ -206,14 +220,14 @@ function probeServer(base, timeoutMs = 5000) {
       return;
     }
     const started = Date.now();
-    const lib = target.protocol === 'https:' ? https : http;
+    const controller = new AbortController();
     let settled = false;
-    let req = null;
     let timer = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      controller.abort();
       resolve({ latencyMs: Date.now() - started, url: normalized, ...result });
     };
     const fail = (err) => finish({
@@ -222,65 +236,64 @@ function probeServer(base, timeoutMs = 5000) {
       bigrobot: false,
       message: describeProbeError(err),
     });
-    req = lib.request(
-      target,
-      { method: 'GET', timeout, headers: { Accept: 'application/json,text/plain,*/*' } },
-      (res) => {
+    timer = setTimeout(() => controller.abort(), timeout);
+    (async () => {
+      try {
+        const res = await fetch(target, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { Accept: 'application/json,text/plain,*/*' },
+        });
+        const status = res.status || 0;
+        const ok = status >= 200 && status < 400;
         let body = '';
         let bodyBytes = 0;
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          if (settled) return;
-          const chunkBytes = Buffer.byteLength(chunk, 'utf8');
-          if (bodyBytes + chunkBytes > MAX_PROBE_BODY_BYTES) {
-            const status = res.statusCode || 0;
-            const ok = status >= 200 && status < 400;
-            // 超长响应直接断开连接，别把整页 HTML/文件拖进健康检查。
-            finish({
-              ok,
-              status,
-              bigrobot: false,
-              message: ok
-                ? `地址可访问（HTTP ${status}），但健康检查响应超过 ${MAX_PROBE_BODY_BYTES} 字节，未识别为 BigRobot`
-                : `服务返回 HTTP ${status}`,
-            });
-            res.destroy();
-            req.destroy();
-            return;
+        if (res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            bodyBytes += value.byteLength;
+            if (bodyBytes > MAX_PROBE_BODY_BYTES) {
+              try {
+                await reader.cancel();
+              } catch {
+                // 连接已经结束，忽略
+              }
+              // 超长响应直接停止读取，别把整页 HTML/文件拖进健康检查。
+              finish({
+                ok,
+                status,
+                bigrobot: false,
+                message: ok
+                  ? `地址可访问（HTTP ${status}），但健康检查响应超过 ${MAX_PROBE_BODY_BYTES} 字节，未识别为 BigRobot`
+                  : `服务返回 HTTP ${status}`,
+              });
+              return;
+            }
+            body += decoder.decode(value, { stream: true });
           }
-          bodyBytes += chunkBytes;
-          body += chunk;
-        });
-        res.on('error', fail);
-        res.on('end', () => {
-          if (settled) return;
-          let payload = null;
-          try {
-            payload = JSON.parse(body);
-          } catch {
-            // 非 JSON 也允许：可能是反向代理首页
-          }
-          const bigrobot = Boolean(payload && typeof payload === 'object' && payload.code === 0);
-          const status = res.statusCode || 0;
-          const ok = status >= 200 && status < 400;
-          let message;
-          if (ok && bigrobot) message = `已连接 BigRobot 服务（${Date.now() - started} ms）`;
-          else if (ok) message = `地址可访问（HTTP ${status}），但未识别为 BigRobot 健康检查响应`;
-          else message = `服务返回 HTTP ${status}`;
-          finish({ ok, status, bigrobot, message });
-        });
-      },
-    );
-    // socket timeout 只管空闲；再加一个总时长定时器，防慢速滴流无限拖延。
-    timer = setTimeout(() => {
-      fail(new Error('timeout'));
-      req.destroy();
-    }, timeout);
-    req.on('timeout', () => {
-      req.destroy(new Error('timeout'));
-    });
-    req.on('error', fail);
-    req.end();
+          body += decoder.decode();
+        }
+        let payload = null;
+        try {
+          payload = JSON.parse(body);
+        } catch {
+          // 非 JSON 也允许：可能是反向代理首页
+        }
+        const bigrobot = Boolean(payload && typeof payload === 'object' && payload.code === 0);
+        let message;
+        if (ok && bigrobot) message = `已连接 BigRobot 服务（${Date.now() - started} ms）`;
+        else if (ok) message = `地址可访问（HTTP ${status}），但未识别为 BigRobot 健康检查响应`;
+        else message = `服务返回 HTTP ${status}`;
+        finish({ ok, status, bigrobot, message });
+      } catch (err) {
+        fail(err);
+      }
+    })();
   });
 }
 

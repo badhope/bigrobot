@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import codecs
 import html as _html
 import io
 import re
@@ -192,16 +193,35 @@ def _charset_of(content_type: str) -> str:
     return m.group(1) if m else ""
 
 
+_BOM_ENCODINGS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
 def _decode(raw: bytes, content_type: str) -> str:
-    candidates = []
+    """按 BOM → HTTP 头声明 → charset-normalizer（候选 utf-8/gb18030/big5）解码。"""
+    for bom, enc in _BOM_ENCODINGS:
+        if raw.startswith(bom):
+            try:
+                return raw.decode(enc)
+            except UnicodeDecodeError:
+                break
     cs = _charset_of(content_type)
     if cs:
-        candidates.append(cs)
-    # 常见中文站声明错误时的兜底：先用 utf-8，失败再试 gb18030
-    candidates += ["utf-8", "gb18030"]
-    for enc in candidates:
         try:
-            return raw.decode(enc)
+            return raw.decode(cs)
         except (LookupError, UnicodeDecodeError):
-            continue
+            pass
+    try:
+        from charset_normalizer import from_bytes  # type: ignore
+
+        best = from_bytes(raw, cp_isolation=["utf_8", "gb18030", "big5"]).best()
+        if best is not None:
+            return str(best)
+    except Exception:  # 检测库异常时回退到严格 utf-8/替换解码
+        pass
     return raw.decode("utf-8", errors="replace")
