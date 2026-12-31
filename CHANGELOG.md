@@ -4,6 +4,18 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 17 轮：Android blob 桥接一次性令牌加固（客户端 1.2.3 / Android 123）
+
+- **问题**：`addJavascriptInterface` 暴露的 `BigRobotAndroid.saveBase64(name, mime, base64)` 只校验顶级页面 `webView.getUrl()` 同源；同页第三方 iframe 仍可直接调用桥接口保存文件/刷提示。第 15–16 轮记录为架构级遗留。
+- **修复（不引入 WebView 新依赖，不改远程控制台协议）**：
+  - `MainActivity.downloadBlob()` 先校验当前顶级页面与控制台同源，再为每次 `blob:` 导出调用 `ShellUtils.newBridgeToken()` 生成一次性 UUID 令牌，存入 `volatile pendingBridgeToken`，并通过主进程注入的主框架脚本以参数 `t` 传给 `saveBase64(t, …)` / `reportDownloadError(t, …)`。
+  - `DownloadBridge.saveBase64()` / `reportDownloadError()` 入口先用 `ShellUtils.bridgeTokenValid(expected, provided)` 做常量时间比较（`MessageDigest.isEqual`，空值一律拒绝），通过后立即消耗令牌；非法令牌静默忽略，不再触发 Toast 或落盘。
+  - 令牌在 `onPageStarted`、切换服务器、进入设置页、清除会话、`onDestroy` 时清空，防跨页/跨状态复用；`downloadBlob` 注入前额外做一次顶级页同源校验。
+  - `ShellUtils` 新增 `newBridgeToken()` / `bridgeTokenValid()`；`ShellUtilsTest` 50 → **58 checks**（格式/唯一性/匹配/空值/前缀后缀不匹配）；新增 `clients/desktop/test/android-bridge-contract.test.cjs` 静态契约测试（1 项），约束注入脚本携带令牌、桥接方法必须带 token 参数并校验消费、生命周期清空点齐全且不再出现旧三参调用。
+- **版本与文档**：桌面与 Android 客户端 **1.2.2 → 1.2.3**（Android `versionCode 122 → 123`）；`package.json`、`AndroidManifest.xml`、`build_apk.sh`、根中英文 README、`clients/README.md`、截图桩与 `docs/screenshots/client-setup.png` 同步。
+- **验证**：Android `ShellUtilsTest` **58 checks passed**（ECJ 编译）；桌面 `node --test test/*.test.cjs` **16 passed**（lib 14 + 版本一致性 1 + 桥接契约 1）；7 插件本轮未改代码，保持 481 passed；重新无头截图并查看桌面设置页 v1.2.3（主题亮/暗样式未改，重新生成无溢出）。
+- **遗留边界**：环境缺 Android SDK，`MainActivity` 仍未经 Android 工具链完整编译、APK 未构建，需在有 SDK 环境补 `build_apk.sh` 与真机/模拟器安装冒烟；`electron-smoke.cjs` 仍需 Playwright + 打包产物未运行；同源顶层页面 XSS 仍属于控制台自身信任域（令牌防的是同页第三方子框架直接调用桥接，不改变顶层同源页面的信任模型）。
+
 ### 第 16 轮：旧内容清理、死代码移除与模块化（单一版本来源 / 拆分纯逻辑模块）
 
 - **修复上一轮版本升级遗漏的旧版本号（客户端 1.2.1 → 1.2.2，Android 121 → 122）**：

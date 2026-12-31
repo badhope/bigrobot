@@ -114,6 +114,8 @@ public class MainActivity extends Activity {
     private String pendingDownloadUserAgent = "";
     private String pendingDownloadFilename = "";
     private String pendingDownloadMime = "";
+    // 每次 blob 导出生成的一次性令牌：只有主进程注入的下载脚本能拿到，阻断同页第三方 iframe 直接调用 JS 桥。
+    private volatile String pendingBridgeToken = "";
     private ValueCallback<Uri[]> filePathCallback;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -192,6 +194,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                pendingBridgeToken = "";
                 if (!isSetupVisible()) {
                     offlineView.setVisibility(View.GONE);
                     offlineDetail.setText(R.string.offline_detail_default);
@@ -495,6 +498,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSetup() {
+        pendingBridgeToken = "";
         offlineView.setVisibility(View.GONE);
         loadProgress.setVisibility(View.GONE);
         setupView.setVisibility(View.VISIBLE);
@@ -513,6 +517,7 @@ public class MainActivity extends Activity {
             return;
         }
         boolean changed = !normalized.equals(serverUrl);
+        pendingBridgeToken = "";
         serverUrl = normalized;
         prefs.edit().putString(KEY_SERVER, serverUrl).apply();
         saveRecent(serverUrl);
@@ -754,6 +759,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        pendingBridgeToken = "";
                         CookieManager.getInstance().removeAllCookies(null);
                         CookieManager.getInstance().flush();
                         WebStorage.getInstance().deleteAllData();
@@ -836,22 +842,30 @@ public class MainActivity extends Activity {
     }
 
     private void downloadBlob(String url, String contentDisposition, String mimetype) {
+        if (webView == null) return;
+        String pageUrl = webView.getUrl();
+        if (serverUrl.isEmpty() || pageUrl == null || !ShellUtils.isSameOrigin(pageUrl, serverUrl)) {
+            Toast.makeText(this, R.string.download_untrusted, Toast.LENGTH_SHORT).show();
+            return;
+        }
         String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
         if (contentDisposition == null || contentDisposition.trim().isEmpty() || guessed.isEmpty() || "downloadfile.bin".equals(guessed)) {
             guessed = "";
         }
         String filename = ShellUtils.sanitizeFilename(guessed, mimetype);
         final String toastName = filename;
-        String js = "(function(){var u=" + JSONObject.quote(url)
+        final String token = ShellUtils.newBridgeToken();
+        pendingBridgeToken = token;
+        String js = "(function(){var t=" + JSONObject.quote(token)
+                + ";var u=" + JSONObject.quote(url)
                 + ";var n=" + JSONObject.quote(filename)
                 + ";var m=" + JSONObject.quote(mimetype == null ? "" : mimetype)
                 + ";fetch(u).then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();"
                 + "fr.onload=function(){var s=String(fr.result||'');var i=s.indexOf(',');"
-                + "if(i>=0){window.BigRobotAndroid.saveBase64(n,b.type||m||'application/octet-stream',s.substring(i+1));}"
-                + "else{window.BigRobotAndroid.reportDownloadError('empty blob');}};"
-                + "fr.onerror=function(){window.BigRobotAndroid.reportDownloadError('read failed');};fr.readAsDataURL(b);})"
-                + ".catch(function(e){window.BigRobotAndroid.reportDownloadError(String(e&&e.message?e.message:e));});})();";
-        if (webView == null) return;
+                + "if(i>=0){window.BigRobotAndroid.saveBase64(t,n,b.type||m||'application/octet-stream',s.substring(i+1));}"
+                + "else{window.BigRobotAndroid.reportDownloadError(t,'empty blob');}};"
+                + "fr.onerror=function(){window.BigRobotAndroid.reportDownloadError(t,'read failed');};fr.readAsDataURL(b);})"
+                + ".catch(function(e){window.BigRobotAndroid.reportDownloadError(t,String(e&&e.message?e.message:e));});})();";
         webView.evaluateJavascript(js, null);
         Toast.makeText(this, getString(R.string.download_started, toastName), Toast.LENGTH_SHORT).show();
     }
@@ -921,10 +935,12 @@ public class MainActivity extends Activity {
 
     private final class DownloadBridge {
         @JavascriptInterface
-        public void saveBase64(final String name, final String mime, final String base64) {
+        public void saveBase64(final String token, final String name, final String mime, final String base64) {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (!ShellUtils.bridgeTokenValid(pendingBridgeToken, token)) return;
+                    pendingBridgeToken = "";
                     if (webView == null || serverUrl.isEmpty()) {
                         Toast.makeText(MainActivity.this, R.string.download_untrusted, Toast.LENGTH_SHORT).show();
                         return;
@@ -965,10 +981,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void reportDownloadError(final String message) {
+        public void reportDownloadError(final String token, final String message) {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (!ShellUtils.bridgeTokenValid(pendingBridgeToken, token)) return;
+                    pendingBridgeToken = "";
                     Toast.makeText(MainActivity.this, getString(R.string.download_failed, message == null ? "unknown" : message), Toast.LENGTH_LONG).show();
                 }
             });
@@ -1121,6 +1139,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        pendingBridgeToken = "";
         unregisterNetworkCallback();
         if (webView != null) {
             try {

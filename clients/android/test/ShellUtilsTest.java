@@ -36,6 +36,15 @@ public class ShellUtilsTest {
         check(!ShellUtils.isSameOrigin("javascript:alert(1)", "http://a/"), "non-http scheme");
         check(!ShellUtils.isSameOrigin("http://u@a/", "http://a/"), "userinfo rejected");
         check(!ShellUtils.isSameOrigin("http://a:99999/", "http://a/"), "invalid port rejected");
+        String tok = ShellUtils.newBridgeToken();
+        check(tok != null && tok.length() == 36, "bridge token uuid shape");
+        check(!tok.equals(ShellUtils.newBridgeToken()), "bridge tokens unique");
+        check(ShellUtils.bridgeTokenValid(tok, tok), "bridge token valid");
+        check(!ShellUtils.bridgeTokenValid(null, tok), "bridge token null expected");
+        check(!ShellUtils.bridgeTokenValid(tok, null), "bridge token null provided");
+        check(!ShellUtils.bridgeTokenValid("", ""), "bridge token both empty");
+        check(!ShellUtils.bridgeTokenValid(tok, tok + "x"), "bridge token mismatch suffix");
+        check(!ShellUtils.bridgeTokenValid(tok, tok.substring(0, 35)), "bridge token prefix mismatch");
         eq(ShellUtils.hostOf("http://127.0.0.1:5300/login"), "127.0.0.1", "hostOf");
         eq(ShellUtils.hostOf(""), "", "hostOf empty");
         eq(ShellUtils.hostOf("not a url"), "", "hostOf invalid");

@@ -1,7 +1,10 @@
 package top.badhope.bigrobot;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.UUID;
 
 /** 与 Android 框架解耦的纯 Java 工具，供 MainActivity 与 JVM 单测共用。 */
 public final class ShellUtils {
@@ -34,6 +37,19 @@ public final class ShellUtils {
         if (path == null) path = "";
         while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
         return scheme.toLowerCase(Locale.ROOT) + "://" + authority + path;
+    }
+
+    /** 为一次 blob 导出生成不可猜测的一次性桥接令牌。 */
+    public static String newBridgeToken() {
+        return UUID.randomUUID().toString();
+    }
+
+    /** 常量时间比较桥接令牌；任一侧为空/缺失都拒绝。 */
+    public static boolean bridgeTokenValid(String expected, String provided) {
+        if (expected == null || provided == null || expected.isEmpty() || provided.isEmpty()) return false;
+        byte[] a = expected.getBytes(StandardCharsets.UTF_8);
+        byte[] b = provided.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(a, b);
     }
 
     public static String hostOf(String url) {
