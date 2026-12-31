@@ -1,7 +1,7 @@
 # BigRobot Emotes — LangBot 表情 / 梗图 / 拟人分段插件
 
 从 BigRobot（`badhope/bigrobot`）的 `gateway/humanize.py` 与表情/梗图库逻辑移植而来的 LangBot 插件
-（v0.0.11，插件名 `badhope/bigrobot-emotes`）。
+（v0.0.12，插件名 `badhope/bigrobot-emotes`）。
 
 三件事：
 
@@ -14,9 +14,9 @@
 
 ## 安装
 
-- **WebUI**：上传 `dist/badhope-bigrobot-emotes-0.0.11.lbpkg` 或在插件市场安装。
+- **WebUI**：上传 `dist/badhope-bigrobot-emotes-0.0.12.lbpkg` 或在插件市场安装。
 - **开发目录**：把整个 `bigrobot-emotes/` 放进 LangBot 的 `plugins/` 目录后重启。
-- **本地打包**：`lbp build` → `dist/badhope-bigrobot-emotes-0.0.11.lbpkg`。
+- **本地打包**：`lbp build` → `dist/badhope-bigrobot-emotes-0.0.12.lbpkg`。
 
 ## 配置
 
@@ -85,6 +85,7 @@ bigrobot-emotes/
 
 ## 更新记录
 
+- **0.0.12**：收藏库加载对 `ts` 非法/非有限数值回退 0，超过 `max_emotes` 的旧条目在加载与配置同步时裁剪，坏状态不再拖垮插件（测试 61 passed）。
 - **0.0.11**：配置解析抽取到 `bigrobot_emotes_core/config.py`（修正布尔/NaN 等异常输入），清理部署专用梗图提示词与同义词，README 对齐当前命令与默认值。
 - 0.0.10：实现 `on_installation_revoked`，插件停用/卸载/升级时取消未发完的分段气泡任务，避免卸载后继续发消息。
 - 0.0.9：移除旧版表情索引导入与不可发送的历史兼容分支，收藏库统一为图片条目。

@@ -181,11 +181,27 @@ class BigRobotPersonaPlugin(BasePlugin):
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in STAT_KEYS:
-                if isinstance(stats.get(k), int):
-                    self.stats[k] = stats[k]
+                val = stats.get(k)
+                if isinstance(val, int) and not isinstance(val, bool):
+                    self.stats[k] = val
         recent = data.get("recent")
         if isinstance(recent, list):
-            self.recent = deque([r for r in recent if isinstance(r, dict)][-RECENT_MAX:], maxlen=RECENT_MAX)
+            clean_recent = []
+            for r in recent:
+                if not isinstance(r, dict):
+                    continue
+                t = r.get("t")
+                if isinstance(t, bool) or not isinstance(t, (int, float)) or not (0 <= float(t) < 4102444800):
+                    t = 0
+                codes = r.get("codes")
+                clean_recent.append({
+                    "t": int(t),
+                    "action": str(r.get("action") or "")[:20],
+                    "codes": [str(c)[:40] for c in codes if isinstance(c, str)] if isinstance(codes, list) else [],
+                    "before": str(r.get("before") or "")[:60],
+                    "after": str(r.get("after") or "")[:60],
+                })
+            self.recent = deque(clean_recent[-RECENT_MAX:], maxlen=RECENT_MAX)
 
     async def persist(self, *, force: bool = False) -> None:
         if not force and not self._dirty:

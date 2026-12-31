@@ -362,7 +362,14 @@ class BigRobotRelationsPlugin(BasePlugin):
                         data = json.load(fh)
                 except Exception:
                     continue
-                servers = ((data.get("network") or {}).get("httpServers") or [])
+                if not isinstance(data, dict):
+                    continue
+                network = data.get("network")
+                if not isinstance(network, dict):
+                    continue
+                servers = network.get("httpServers") or []
+                if not isinstance(servers, list):
+                    continue
                 for srv in servers:
                     if not isinstance(srv, dict) or not srv.get("enable", True):
                         continue

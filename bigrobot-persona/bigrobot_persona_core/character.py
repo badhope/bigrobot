@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -47,10 +48,18 @@ _DEFAULT_EDGE_LINES: dict[int, str] = {
 
 
 def normalize_edge_level(value) -> int:
-    """把表达尺度归一化到 0-3；非法值回退默认 1。"""
+    """把表达尺度归一化到 0-3；非法值（含 NaN/Inf/布尔/对象）回退默认 1。"""
+    if isinstance(value, bool):
+        return DEFAULT_EDGE_LEVEL
     try:
-        level = int(float(value))
-    except (TypeError, ValueError):
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_EDGE_LEVEL
+    if not math.isfinite(n):
+        return DEFAULT_EDGE_LEVEL
+    try:
+        level = int(n)
+    except (OverflowError, ValueError):
         return DEFAULT_EDGE_LEVEL
     return max(0, min(3, level))
 
@@ -220,31 +229,74 @@ class CharacterCard:
         }
 
 
+def _dict_of(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, list):
+        try:
+            return dict(raw)
+        except (TypeError, ValueError):
+            return {}
+    return {}
+
+
+def _dict_items(raw) -> tuple[dict, ...]:
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(item for item in raw if isinstance(item, dict))
+
+
+def _str_items(raw) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        return (raw,) if raw else ()
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(item for item in raw if isinstance(item, str) and item)
+
+
+def _safe_number(value, default: float) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return n if math.isfinite(n) else default
+
+
 def load_card(path: Path) -> CharacterCard:
-    """从 JSON 读一张角色卡。字段缺失时用默认值，不因单个角色写坏而崩。"""
+    """从 JSON 读一张角色卡。字段缺失或类型不对时用默认值，不因单个字段写坏而崩。"""
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("角色卡必须是 JSON 对象")
+    raw_slots = data.get("slots")
+    slots = {
+        str(k): str(v) for k, v in raw_slots.items()
+        if isinstance(v, (str, int, float)) and not isinstance(v, bool)
+    } if isinstance(raw_slots, dict) else {}
+    raw_edges = data.get("edge_levels")
+    edge_levels = {
+        str(k): str(v) for k, v in raw_edges.items() if str(k) in {"0", "1", "2", "3"}
+    } if isinstance(raw_edges, dict) else {}
     return CharacterCard(
         id=str(data.get("id") or path.stem),
         name=str(data.get("name") or path.stem),
         tagline=str(data.get("tagline") or ""),
-        fields=dict(data.get("fields") or {}),
-        narrative=dict(data.get("narrative") or {}),
-        lore=tuple(data.get("lore") or ()),
-        knowledge=tuple(data.get("knowledge") or ()),
-        playbook=tuple(data.get("playbook") or ()),
+        fields=_dict_of(data.get("fields")),
+        narrative=_dict_of(data.get("narrative")),
+        lore=_dict_items(data.get("lore")),
+        knowledge=_dict_items(data.get("knowledge")),
+        playbook=_dict_items(data.get("playbook")),
         avatar=str(data.get("avatar") or ""),
         unknown_policy=str(data.get("unknown_policy") or ""),
-        taboos=tuple(data.get("taboos") or ()),
-        voice_samples=tuple(data.get("voice_samples") or ()),
-        catchphrases=tuple(data.get("catchphrases") or ()),
-        catchphrase_period=int(data.get("catchphrase_period") or 0),
-        slots={str(k): str(v) for k, v in (data.get("slots") or {}).items()}
-        if isinstance(data.get("slots"), dict) else {},
-        edge_levels={str(k): str(v) for k, v in (data.get("edge_levels") or {}).items()
-                     if str(k) in {"0", "1", "2", "3"}}
-        if isinstance(data.get("edge_levels"), dict) else {},
-        temperature=float(data.get("temperature") or 0.8),
-        version=int(data.get("version") or 1),
+        taboos=_str_items(data.get("taboos")),
+        voice_samples=_str_items(data.get("voice_samples")),
+        catchphrases=_str_items(data.get("catchphrases")),
+        catchphrase_period=max(0, int(_safe_number(data.get("catchphrase_period"), 0))),
+        slots=slots,
+        edge_levels=edge_levels,
+        temperature=_safe_number(data.get("temperature"), 0.8),
+        version=max(1, int(_safe_number(data.get("version"), 1))),
     )
 
 
@@ -266,7 +318,7 @@ def load_all(directory: Path | None = None) -> dict[str, CharacterCard]:
             continue
         try:
             card = load_card(path)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, OverflowError):
             continue
         out[card.id] = card
     return out

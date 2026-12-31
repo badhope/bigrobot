@@ -208,6 +208,54 @@ test('probeServer handles invalid address and refused connection without throwin
   assert.match(refused.message, /连接/);
 });
 
+test('probeServer cuts oversized health responses instead of downloading them whole', async () => {
+  let sent = 0;
+  await withServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    const chunk = 'x'.repeat(8192);
+    const timer = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        clearInterval(timer);
+        return;
+      }
+      res.write(chunk);
+      sent += chunk.length;
+      if (sent >= 1024 * 1024) {
+        clearInterval(timer);
+        res.end();
+      }
+    }, 5);
+    res.on('close', () => clearInterval(timer));
+  }, async (base) => {
+    const res = await probeServer(base, 3000);
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 200);
+    assert.equal(res.bigrobot, false);
+    assert.match(res.message, /超过 4096 字节/);
+  });
+});
+
+test('probeServer enforces an overall deadline against slow trickle responses', async () => {
+  let timer = null;
+  await withServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{"code":0,');
+    timer = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(' ');
+    }, 120);
+    res.on('close', () => clearInterval(timer));
+  }, async (base) => {
+    const started = Date.now();
+    const res = await probeServer(base, 1000);
+    const elapsed = Date.now() - started;
+    assert.equal(res.ok, false);
+    assert.match(res.message, /超时/);
+    assert.ok(elapsed >= 800 && elapsed < 3000, `should stop near 1s, took ${elapsed}ms`);
+  });
+  if (timer) clearInterval(timer);
+});
+
 test('launchAtLogin persists across profile saves and is stripped from secrets', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brlogin-'));
   const file = path.join(dir, 'config.json');

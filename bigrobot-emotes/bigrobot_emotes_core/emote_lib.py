@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import os
 import random
 import re
@@ -134,12 +135,21 @@ class EmoteLib:
             data = str(it.get("data") or "").strip()
             if stored_kind != "image" or not data:
                 continue
+            raw_ts = it.get("ts")
+            try:
+                ts = float(raw_ts) if not isinstance(raw_ts, bool) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                ts = 0.0
+            if not math.isfinite(ts):
+                ts = 0.0
             self.items.append({
                 "summary": str(it.get("summary") or "").strip()[:80],
                 "data": data,
                 "group": str(it.get("group") or "")[:60],
-                "ts": float(it.get("ts") or 0),
+                "ts": ts,
             })
+        if len(self.items) > self.max_items:
+            self.items = self.items[-self.max_items:]
         self.tags: dict[str, str] = {
             str(k): str(v) for k, v in (tags or {}).items() if str(k) and str(v)
         } if isinstance(tags, dict) else {}

@@ -61,7 +61,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## Shell clients
 
-`clients/` provides two generic client shells decoupled from any deployment (v1.2.0):
+`clients/` provides two generic client shells decoupled from any deployment (v1.2.1):
 
 - **Desktop (`clients/desktop/`)**: Electron portable single EXE with named environment profiles, config import/export, `/healthz` diagnostics, offline recovery page, system tray, background health monitoring with exponential backoff and notifications, silent start to tray, download notifications, window state persistence and portable exe packaging.
 - **Android (`clients/android/`)**: zero-dependency native WebView shell with recent URLs, file chooser, native JS dialogs, DownloadManager and `blob:` export downloads, auto-reconnect when the network returns, renderer crash recovery, a ⋮ menu for share/copy/about, adaptive icon and self-signed APK build.
@@ -103,13 +103,14 @@ README.en.md           English README
 
 Latest local verification (2026-12-31):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 467 tests pass (persona 82 / guard 105 / actions 76 / emotes 60 / relations 41 / webguard 88 / tools 15); `lbp build` succeeds for all 7 `.lbpkg` packages.
-- Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×820 setup page without overflow).
-- Desktop client: `node --test clients/desktop/test/lib.test.cjs` 10 tests pass; `node --check main.cjs / lib.cjs` passes.
-- Android: `ShellUtilsTest` 31 JVM assertions (Android code unchanged in this round; not re-run here because javac/ECJ is unavailable).
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 476 tests pass (persona 86 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 88 / tools 15); `lbp build` succeeds for all 7 `.lbpkg` packages.
+- Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×982 setup page without overflow).
+- Desktop client: `node --test clients/desktop/test/lib.test.cjs` 12 tests pass; `node --check main.cjs / lib.cjs` passes.
+- Android: `ShellUtilsTest` 50 JVM assertions pass (compiled with ECJ); no Android SDK is available here, so no APK was built.
 
 ## Changelog
 
+- **2026-12-31**: Round 15 full-project audit: desktop and Android client probe/origin/state hardening; five plugins sanitize persisted state, imports/exports and malformed config (actions export shallow-copy audit-chain pollution, guard/relations/emotes dirty-state crashes, persona non-finite numbers); plugin tests 467 → **476 passed**, desktop 10 → **12 passed**, Android `ShellUtilsTest` 31 → **50 checks passed**; client version 1.2.1 (Android 121); fresh headless screenshot review.
 - **2026-12-31**: Final hardening: webguard shares one connect-timeout budget across multi-IP retries (split evenly across remaining IPs) and accepts Atom `<feed>` search results (tests 85 → 88); tools hardened weather/time/unit input validation and added tool-component/command/manifest tests (8 → 15); actions `import_state` sanitizes malformed approvals (75 → 76); total 456 → **467 passed**.
 - **2026-12-31**: webguard `search_web` now uses DNS-pinned connections (Host/SNI preserved, multi-IP retry, per-hop re-resolution, non-RSS and unsafe-scheme filtering) with 4 new search tests; relations OneBot HTTP resolution brackets IPv6 hosts and skips malformed hosts / out-of-range ports (tests 451 → **456 passed**).
 - **2026-12-31**: Repo-wide cleanup and config modularization: all 7 plugins gained `core/config.py` (type-tolerant coercion, NaN/bool guards, range clamping, host-independent config parsing); fixed drifted manifest defaults in `emotes` and `webguard`; relations removed the legacy system-injection path, hidden config keys and hard-coded NapCat directory, adding `onebot_config_dir`; cleaned deployment-specific emote prompts/synonyms and dead code in guard/persona/actions/relations; aligned every plugin README with current commands and defaults (tests 440 → **451 passed**).

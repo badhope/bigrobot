@@ -13,6 +13,8 @@ from langbot_plugin.api.definition.components.common.event_listener import Event
 from langbot_plugin.api.entities import context, events
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
+from bigrobot_relations_core.store import clean_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -190,8 +192,9 @@ class DefaultEventListener(EventListener):
         plugin.record_group_message(gid, uid, name, group_name=group_name)
         if title and plugin.auto_learn_names:
             m = plugin.store.get_member(gid, uid)
-            if m is not None and m.get("title") != title:
-                m["title"] = title[:12]
+            clean_title = clean_text(title, 12)
+            if m is not None and clean_title and m.get("title") != clean_title:
+                m["title"] = clean_title
         skey = f"group_{gid}"
         if plugin.inject_enabled:
             try:

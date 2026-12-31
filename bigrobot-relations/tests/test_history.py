@@ -90,3 +90,21 @@ def test_history_filters_other_bots_and_dangerous_commands():
     lines = format_history_messages(msgs, {"1000001"}, limit=100)
     assert lines == ["00:00 小李：正常聊天"] or any("正常聊天" in x for x in lines)
     assert all("rm -rf" not in x and "小阿斯特拉" not in x for x in lines)
+
+
+def test_format_history_survives_malformed_onebot_fields():
+    msgs = [
+        {"user_id": 2001, "time": "坏时间", "sender": "不是对象",
+         "message": [{"type": "text", "data": "不是对象"}, {"type": "image", "data": None}]},
+        {"user_id": 2002, "time": float("nan"), "sender": {"user_id": 2002, "nickname": "小周"},
+         "message": [{"type": "text", "data": {"text": "正常一句"}}]},
+        {"user_id": 2003, "time": 99999999999999999, "sender": {"user_id": 2003, "nickname": "小陈"},
+         "message": "纯字符串消息"},
+        "根本不是消息字典",
+    ]
+    lines = format_history_messages(msgs, set(), limit=10)
+    assert len(lines) == 3
+    assert any("正常一句" in x for x in lines)
+    assert any("纯字符串消息" in x for x in lines)
+    assert any("不是对象" not in x or "[消息]" in x for x in lines)
+    assert format_history_messages(msgs, set(), limit=10) == format_history_messages(msgs, set(), limit=10)

@@ -49,6 +49,22 @@ STATE_KEY = "bigrobot_actions_state_v1"
 CARD_SYNC_KEY = "bigrobot_actions_card_sync_v1"
 
 
+def _safe_nonneg_int(value, default: int = 0) -> int:
+    """把持久化里可能被写脏的计数/时间戳转成非负整数；布尔、NaN、对象都回退默认值。"""
+    if isinstance(value, bool):
+        return default
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if n != n or n in (float("inf"), float("-inf")):
+        return default
+    try:
+        return max(0, int(n))
+    except (OverflowError, ValueError):
+        return default
+
+
 def principal_from_context(context) -> Principal:
     """从命令/事件上下文取触发者：privilege>=2 视为管理员，否则按 QQ。"""
     sender = str(getattr(context, "sender_id", "") or "")
@@ -150,10 +166,10 @@ class BigRobotActionsPlugin(BasePlugin):
         # 做过一轮且在至少一个群生效即算完成。个别群是普通成员改不了名片，
         # 以前 failed>0 会被当成没做过，导致每条群消息都全量 set_group_card 一遍，
         # 对 QQ 来说就是一串明显的机械 API 痕迹。失败群留给管理员手动重跑。
-        if int(st.get("at", 0) or 0) <= 0:
+        if _safe_nonneg_int(st.get("at")) <= 0:
             return False
-        ok = int(st.get("ok", 0) or 0)
-        failed = int(st.get("failed", 0) or 0)
+        ok = _safe_nonneg_int(st.get("ok"))
+        failed = _safe_nonneg_int(st.get("failed"))
         return ok > 0 or failed == 0
 
     async def maybe_auto_sync_group_cards(self) -> dict | None:

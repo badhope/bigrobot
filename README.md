@@ -61,7 +61,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## 壳客户端
 
-`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.0）：
+`clients/` 提供两套与具体部署解耦的通用客户端壳（v1.2.1）：
 
 - **桌面端（`clients/desktop/`）**：Electron 单文件便携版，支持命名环境档案与配置导入导出、`/healthz` 连接诊断、离线恢复页、系统托盘、后台健康监控指数退避与通知、启动静默到托盘、下载通知、窗口状态保存与便携 exe 打包。
 - **Android 端（`clients/android/`）**：零依赖原生 WebView 壳，支持最近地址、文件上传选择器、JS 原生对话框、DownloadManager 与 `blob:` 导出下载、网络恢复自动重连、渲染进程崩溃重建、⋮ 分享/复制/关于菜单、自适应图标与自签名 APK 构建。
@@ -103,13 +103,14 @@ README.en.md           English README
 
 最近一次本地验证（2026-12-31）：
 
-- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 467 项通过（persona 82 / guard 105 / actions 76 / emotes 60 / relations 41 / webguard 88 / tools 15）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
-- 控制台主题模板与桌面连接页：Headless Chromium 截图自查通过（亮/暗主题、桌面设置页 1280×820 无溢出）。
-- 桌面端：`node --test clients/desktop/test/lib.test.cjs` 10 项通过，`node --check main.cjs / lib.cjs` 通过。
-- Android：`ShellUtilsTest` 31 项 JVM 断言（本轮未改 Android 代码；当前环境无 javac/ECJ，未重跑）。
+- 7 个插件：`ruff`（F/E9/B）全部通过，`pytest` 共 476 项通过（persona 86 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 88 / tools 15）；`lbp build` 7 个 `.lbpkg` 全部构建成功。
+- 控制台主题模板与桌面连接页：Headless Chromium 截图自查通过（亮/暗主题、桌面设置页 1280×982 无溢出）。
+- 桌面端：`node --test clients/desktop/test/lib.test.cjs` 12 项通过，`node --check main.cjs / lib.cjs` 通过。
+- Android：`ShellUtilsTest` 50 项 JVM 断言通过（ECJ 编译）；当前环境无 Android SDK，APK 未构建。
 
 ## 更新记录
 
+- **2026-12-31**：第 15 轮全项目深度审计：桌面端与 Android 客户端探测/同源/状态校验加固；5 个插件对持久化状态、导入导出与畸形配置全量清洗（actions 导出浅拷贝污染审计链、guard/relations/emotes 脏状态崩溃、persona 非有限数值等）；全量插件测试 467 → **476 passed**，桌面 10 → **12 passed**，Android `ShellUtilsTest` 31 → **50 checks passed**；客户端版本 1.2.1（Android 121）；重新无头截图自查。
 - **2026-12-31**：收尾加固：webguard 多 IP 重试共享连接超时总预算并按剩余 IP 均分、搜索结果兼容 Atom `<feed>`（测试 85 → 88）；tools 天气/时间/单位输入校验收紧并补齐 4 个工具组件/命令/清单测试（8 → 15）；actions `import_state` 清洗畸形审批记录（75 → 76）；全量 456 → **467 passed**。
 - **2026-12-31**：webguard `search_web` 接入 DNS 固定连接防 rebinding（Host/SNI 保留、多 IP 重试、逐跳重解析、非 RSS 与危险协议过滤）并补齐 4 项搜索测试；relations OneBot HTTP 地址解析支持 IPv6 方括号并跳过非法主机/越界端口（测试 451 → **456 passed**）。
 - **2026-12-31**：全仓清理与配置模块化：7 个插件新增 `core/config.py`（类型容错、NaN/布尔防护、范围钳制，配置解析与宿主解耦）；修正 `emotes`/`webguard` manifest 默认值漂移；relations 移除旧 system 注入入口、隐藏配置与硬编码 NapCat 目录，新增 `onebot_config_dir`；清理 emotes 私有提示词/旧同义词、guard/persona/actions/relations 死代码；全部插件 README 对齐当前命令与默认值（测试 440 → **451 passed**）。

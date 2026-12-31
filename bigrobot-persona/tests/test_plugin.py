@@ -209,3 +209,34 @@ def test_gate_rewrites_multiple_rounds_until_issues_clear():
     res4 = asyncio.run(plugin4.gate_reply("坏原文", "在吗", "group_1"))
     assert res4["text"] == "干净版" and res4["rounds"] == 1
     assert len(host4.llm_calls) == 1
+
+
+def test_non_finite_edge_level_config_is_clamped_not_crashing():
+    plugin, _ = _make({
+        "persona_edge_level": float("inf"),
+        "persona_edge_overrides": json.dumps({"ah-q": float("inf"), "belikov": float("nan"), "zero": 3}),
+    })
+    assert plugin.edge_level == 1
+    assert plugin.edge_overrides["ah-q"] == 1
+    assert plugin.edge_overrides["belikov"] == 1
+    assert plugin.edge_overrides["zero"] == 3
+    assert "角色人设" in plugin.status_text()
+
+
+def test_load_state_sanitizes_corrupt_recent_and_stats():
+    from main import STATE_KEY
+
+    plugin, host = _make()
+    host.storage[STATE_KEY] = json.dumps({
+        "version": 1,
+        "stats": {"checked": True, "high": 4, "rewritten": "9"},
+        "recent": [
+            {"t": "昨天", "action": "audit", "codes": 123, "before": 99},
+            {"t": 1700000000, "action": "audit", "codes": ["ai_self"], "before": "一句坏话", "after": 5},
+            "不是对象",
+        ],
+    }).encode("utf-8")
+    asyncio.run(plugin.ensure_ready())
+    assert plugin.stats["checked"] == 0 and plugin.stats["high"] == 4 and plugin.stats["rewritten"] == 0
+    text = plugin.status_text()
+    assert "一句坏话" in text and "ai_self" in text

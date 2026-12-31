@@ -334,3 +334,38 @@ def test_export_import_state_for_plugin_storage():
     g2.import_state(exported)
     assert g2.mutes() and g2.mutes()[0]["peer"] == "bot2"
     assert not g2.is_dirty()
+
+
+def test_import_state_and_state_file_drop_malformed_mutes_and_history(tmp_path):
+    c = Clock()
+    g = _guard(c)
+    g.import_state({
+        "mutes": {
+            "langbot:1:bad-until": {"until": c() + 60, "reason": "x", "hits": "many", "drops": {"x": 1}, "at": "bad"},
+            "langbot:1:never": {"until": "never", "at": None},
+            "no-colon": {"until": 9999999999.0},
+            ":empty-chat": {"until": 9999999999.0},
+            "langbot:1:good": {"until": c() + 60, "reason": "closing_loop", "hits": 2.9, "drops": "3", "at": "bad"},
+        },
+        "history": {
+            "bad": {"hits": 1, "at": 1},
+            "langbot:1:good": {"hits": {"x": 1}, "at": "bad"},
+        },
+    })
+    rows = g.mutes()
+    assert sorted(r["peer"] for r in rows) == ["bad-until", "good"]
+    good = next(r for r in rows if r["peer"] == "good")
+    assert good["hits"] == 2 and good["drops"] == 0 and good["remaining_s"] == 60
+    bad = next(r for r in rows if r["peer"] == "bad-until")
+    assert bad["hits"] == 1 and bad["drops"] == 0 and bad["remaining_s"] == 60
+    # 历史记录也被清洗，后续 _mute 计算不会因脏字段崩
+    g._mute("langbot:1:good", "closing_loop", c())
+    assert g.mutes()
+
+    # 状态文件是合法 JSON 但不是对象，或字段脏，都不能让构造崩
+    path = tmp_path / "loop_guard.json"
+    path.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert LoopGuard(path, now=c).mutes() == []
+    path.write_text(json.dumps({"mutes": {"x": "bad", "a:b": {"until": "bad"}}, "history": []}), encoding="utf-8")
+    g3 = LoopGuard(path, now=c)
+    assert isinstance(g3.mutes(), list)

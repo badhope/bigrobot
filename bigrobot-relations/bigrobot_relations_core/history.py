@@ -5,6 +5,7 @@ request to NapCat's local OneBot HTTP server.
 """
 from __future__ import annotations
 
+import math
 import time
 
 from .store import clean_text, is_blocked_text, is_bot_name
@@ -28,8 +29,26 @@ _KIND_PLACEHOLDERS = {
 }
 
 
+def _safe_ts(value) -> int:
+    """OneBot 返回的 time 可能是数字、数字字符串或被污染的脏值；只接受有限数字。"""
+    if isinstance(value, bool):
+        return 0
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(n):
+        return 0
+    try:
+        return int(n)
+    except (OverflowError, ValueError):
+        return 0
+
+
 def _sender_name(message: dict) -> str:
-    sender = message.get("sender") or {}
+    sender = message.get("sender")
+    if not isinstance(sender, dict):
+        sender = {}
     card = str(sender.get("card") or "").strip()
     nick = str(sender.get("nickname") or "").strip()
     return card or nick or f"群友{str(message.get('user_id') or '')[-4:]}"
@@ -43,7 +62,9 @@ def _message_text(message: dict) -> str:
             if not isinstance(seg, dict):
                 continue
             kind = str(seg.get("type") or "").lower()
-            data = seg.get("data") or {}
+            data = seg.get("data")
+            if not isinstance(data, dict):
+                data = {}
             if kind == "text":
                 parts.append(str(data.get("text") or ""))
             elif kind == "at":
@@ -85,7 +106,10 @@ def format_history_messages(
     for msg in list(messages or [])[-limit:]:
         if not isinstance(msg, dict):
             continue
-        uid = str(msg.get("user_id") or (msg.get("sender") or {}).get("user_id") or "")
+        sender = msg.get("sender")
+        if not isinstance(sender, dict):
+            sender = {}
+        uid = str(msg.get("user_id") or sender.get("user_id") or "")
         if uid in bots:
             continue
         text = _message_text(msg)
@@ -94,8 +118,9 @@ def format_history_messages(
         name = clean_text(_sender_name(msg), 24)
         if is_bot_name(name):
             continue
-        ts = int(msg.get("time") or 0)
-        stamp = time.strftime("%H:%M", time.localtime(ts)) if ts > 0 else ""
+        ts = _safe_ts(msg.get("time"))
+        # 只给合理范围内的 Unix 时间戳格式化，避免脏数据让 time.localtime 溢出。
+        stamp = time.strftime("%H:%M", time.localtime(ts)) if 0 < ts < 4102444800 else ""
         lines.append(f"{stamp} {name}：{text}".strip())
 
     capped: list[str] = []

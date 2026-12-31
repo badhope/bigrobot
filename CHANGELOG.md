@@ -4,6 +4,25 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 15 轮：全项目深度审计（客户端探测与同源 / 持久化状态清洗 / 畸形输入容错）
+
+- **桌面客户端 1.2.0 → 1.2.1**：
+  - `lib.cjs` 重写 `probeServer`：响应正文超过 4096 字节立即按 `bigrobot=false` 结束并销毁连接，新增整次探测总时限（防慢速滴流无限拖）、`settled` 防重复回调与 `res.on('error')` 兜底，所有错误/超时走统一收口；`lib.test.cjs` 10 → **12 项**。
+  - `main.cjs`：`isSetupPage` 收紧为与 `SETUP_PAGE` 绝对路径精确匹配（Windows 忽略大小写），窗口状态读取严格校验有限数值并钳制尺寸，可见性改用钳制后的边界。
+- **Android 客户端 1.2.0 (120) → 1.2.1 (121)**：
+  - `ShellUtils.normalizeUrl` 拒绝越界端口、空端口与非数字端口；新增 `isSameOrigin` 严格同源比较（协议+主机+有效端口，默认端口补全、IPv6 括号归一、拒绝 userinfo/畸形端口）。
+  - `isHealthPayload` 改为顶层 JSON 对象扫描器：只接受顶层整数 `0` 的 `code`，兼容任意键顺序与嵌套对象，拒绝 `0.5`、字符串 `"0"`、尾逗号与嵌套 code。
+  - `MainActivity` 去掉 `serverHost` 字段，页面跳转与 `DownloadBridge.saveBase64` 改用严格同源校验，阻断同主机不同端口/协议被当内部页或调用 JS 桥；`ShellUtilsTest` 31 → **50 项**通过（ECJ 编译；环境无 Android SDK，APK 未构建）。
+- **actions 0.0.14 → 0.0.15**：修复 `export_state()` 只做浅拷贝导致外部修改导出文档会反向污染内存审计链；`from_state` 捕获 `next_id`/记录 id 的 `OverflowError`；离线校验对 bool/字符串/对象/Inf 的 `count` 返回失败；`_card_sync_done` 容忍脏 `at/ok/failed`，`format_sync_result` 容忍非对象结果/非列表 failures；测试 76 → **77 passed**。
+- **guard 0.0.19 → 0.0.20**：`LoopGuard` 导入与读取静默表/触发历史时清洗畸形键、非有限数值和字段类型（未闭合冒号键、非法 JSON 非对象根、非数字 `until/hits/drops/at` 归一），坏持久化不再拖垮 `/guard` 或初始化；测试 105 → **106 passed**。
+- **emotes 0.0.11 → 0.0.12**：收藏库加载对非数字/NaN/Inf/布尔 `ts` 回退 0；构造与配置同步时按 `max_emotes` 裁剪；测试 60 → **61 passed**。
+- **relations 0.0.11 → 0.0.12**：印象库加载全量清洗成员/群/最近消息/最后发言人/统计字段并推导缺失 `scope_id`；群历史格式化容忍畸形 `time/sender/data`；`_resolve_onebot_http` 跳过非对象配置与非法 `network` 结构；群头衔清理 NUL 等脏字符；测试 41 → **43 passed**。
+- **persona 0.1.6 → 0.1.7**：角色卡加载过滤非对象 lore/知识项、非字符串红线/口癖/语音样本、非有限数值，`normalize_edge_level` 与配置覆盖解析安全处理 NaN/Inf/布尔；状态加载清洗畸形 `recent` 与统计；测试 82 → **86 passed**。
+- **webguard 0.0.9 / tools 0.0.5**：本轮复核未改代码（88 / 15 passed 保持）。
+- **版本与文档**：各插件 `manifest.yaml`/README、根中英文 README、`clients/README.md`、客户端版本号与 `CHANGELOG.md` 全部同步；更新 `docs/screenshots/client-setup.png`。
+- **验证**：全量 `pytest` **476 passed**（persona 86 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 88 / tools 15）；7 插件 `ruff` F/E9/B 全过；`lbp build` 7 个包全部成功；桌面 `node --test` **12 passed**；Android `ShellUtilsTest` **50 checks passed**；Headless Chromium 重新截图并逐张查看（桌面设置页 v1.2.1、主题亮/暗无溢出）。
+- **遗留边界**：Android `addJavascriptInterface` 仍无法按 iframe 来源区分 JS 桥调用，当前只校验顶级页面 `webView.getUrl()` 同源；如需彻底隔离需改为 `WebViewClient.shouldInterceptRequest` 消息通道或限制第三方 iframe，本轮未调整桥接架构。
+
 ### 第 14 轮：收尾可选加固（多 IP 超时预算 / Atom / 工具与状态健壮性）
 
 - **webguard 0.0.8 → 0.0.9**：

@@ -16,6 +16,7 @@ const {
 } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const {
   normalizeServerUrl,
   consoleUrl,
@@ -85,20 +86,26 @@ function readWindowState() {
     const raw = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
     const b = raw && raw.bounds;
     if (!b || typeof b !== 'object') return fallback;
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+    const size = (v, lo, hi, def) => {
+      const n = num(v);
+      return Number.isFinite(n) ? Math.round(Math.max(lo, Math.min(n, hi))) : def;
+    };
+    const pos = (v) => (Number.isFinite(num(v)) ? Math.round(num(v)) : undefined);
     const bounds = {
-      width: Math.max(1024, Math.min(Number(b.width) || 1360, 3840)),
-      height: Math.max(680, Math.min(Number(b.height) || 880, 2160)),
-      x: Number.isFinite(b.x) ? b.x : undefined,
-      y: Number.isFinite(b.y) ? b.y : undefined,
+      width: size(b.width, 1024, 3840, 1360),
+      height: size(b.height, 680, 2160, 880),
+      x: pos(b.x),
+      y: pos(b.y),
     };
     if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
       const visible = screen.getAllDisplays().some((d) => {
         const a = d.workArea;
         return (
           bounds.x < a.x + a.width - 80 &&
-          bounds.x + b.width > a.x + 80 &&
+          bounds.x + bounds.width > a.x + 80 &&
           bounds.y < a.y + a.height - 80 &&
-          bounds.y + b.height > a.y + 80
+          bounds.y + bounds.height > a.y + 80
         );
       });
       if (!visible) {
@@ -158,7 +165,12 @@ function showWindow() {
 function isSetupPage(urlString) {
   try {
     const u = new URL(urlString);
-    return u.protocol === 'file:' && decodeURIComponent(u.pathname).endsWith('/setup.html');
+    if (u.protocol !== 'file:') return false;
+    const actual = path.resolve(fileURLToPath(u));
+    const expected = path.resolve(SETUP_PAGE);
+    return process.platform === 'win32'
+      ? actual.toLowerCase() === expected.toLowerCase()
+      : actual === expected;
   } catch {
     return false;
   }

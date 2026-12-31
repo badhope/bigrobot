@@ -109,7 +109,6 @@ public class MainActivity extends Activity {
     private ProgressBar loadProgress;
 
     private String serverUrl = "";
-    private String serverHost = "";
     private String pendingDownloadUrl = "";
     private String pendingDownloadUserAgent = "";
     private String pendingDownloadFilename = "";
@@ -125,7 +124,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         serverUrl = ShellUtils.normalizeUrl(prefs.getString(KEY_SERVER, ""));
-        serverHost = ShellUtils.hostOf(serverUrl);
 
         Window window = getWindow();
         window.setStatusBarColor(Color.parseColor("#14171B"));
@@ -514,7 +512,6 @@ public class MainActivity extends Activity {
         }
         boolean changed = !normalized.equals(serverUrl);
         serverUrl = normalized;
-        serverHost = ShellUtils.hostOf(serverUrl);
         prefs.edit().putString(KEY_SERVER, serverUrl).apply();
         saveRecent(serverUrl);
         if (changed && webView != null) webView.clearHistory();
@@ -763,8 +760,8 @@ public class MainActivity extends Activity {
         if (uri == null) return true;
         String scheme = uri.getScheme();
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-            String host = uri.getHost();
-            if (!serverHost.isEmpty() && serverHost.equalsIgnoreCase(host)) return false;
+            // 同源（协议 + 主机 + 端口）才算控制台内部链接；仅主机相同但端口/协议不同也丢给外部浏览器。
+            if (!serverUrl.isEmpty() && ShellUtils.isSameOrigin(uri.toString(), serverUrl)) return false;
             openExternal(uri);
             return true;
         }
@@ -916,14 +913,13 @@ public class MainActivity extends Activity {
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (webView == null || serverHost.isEmpty()) {
+                    if (webView == null || serverUrl.isEmpty()) {
                         Toast.makeText(MainActivity.this, R.string.download_untrusted, Toast.LENGTH_SHORT).show();
                         return;
                     }
                     String pageUrl = webView.getUrl();
-                    Uri pageUri = pageUrl == null ? null : Uri.parse(pageUrl);
-                    String host = pageUri == null ? null : pageUri.getHost();
-                    if (host == null || !serverHost.equalsIgnoreCase(host)) {
+                    // 桥接只接受同源控制台页面调用：别的主机、协议或端口都不允许落盘。
+                    if (pageUrl == null || !ShellUtils.isSameOrigin(pageUrl, serverUrl)) {
                         Toast.makeText(MainActivity.this, R.string.download_untrusted, Toast.LENGTH_SHORT).show();
                         return;
                     }

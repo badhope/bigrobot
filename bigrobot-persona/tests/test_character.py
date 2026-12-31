@@ -120,3 +120,44 @@ def test_edge_level_only_changes_sharpness_and_never_drops_redlines():
     assert "口语感叹词" not in calm and "口语感叹词" not in normal
     assert card.render(edge_level=99) == sharp
     assert card.render(edge_level=-5) == calm
+
+
+def test_normalize_edge_level_handles_non_finite_and_bool():
+    from bigrobot_persona_core.character import normalize_edge_level
+
+    assert normalize_edge_level(float("inf")) == 1
+    assert normalize_edge_level(float("-inf")) == 1
+    assert normalize_edge_level(float("nan")) == 1
+    assert normalize_edge_level("Infinity") == 1
+    assert normalize_edge_level("nan") == 1
+    assert normalize_edge_level(True) == 1
+    assert normalize_edge_level(None) == 1
+    assert normalize_edge_level("3") == 3
+    assert normalize_edge_level(2.9) == 2
+
+
+def test_load_card_filters_malformed_sections_and_non_finite_numbers(tmp_path: Path):
+    p = tmp_path / "weird.json"
+    p.write_text(json.dumps({
+        "id": "weird", "name": "怪卡",
+        "fields": ["bad"], "narrative": "bad",
+        "lore": ["不是对象", {"when": "某天", "what": "保留这条"}, 3],
+        "knowledge": {"not": "list"}, "playbook": None,
+        "taboos": ["不许", 3, {"x": 1}], "voice_samples": "单条语料",
+        "catchphrases": ["口头禅", None],
+        "catchphrase_period": 1e999, "temperature": 1e999, "version": 1e999,
+        "slots": {"a": "可覆盖", "b": {"nested": 1}}, "edge_levels": {"0": "line", "9": "bad"},
+    }, ensure_ascii=False), encoding="utf-8")
+    card = load_card(p)
+    assert card.lore == ({"when": "某天", "what": "保留这条"},)
+    assert card.taboos == ("不许",) and card.catchphrases == ("口头禅",)
+    assert card.temperature == 0.8 and card.version == 1
+    assert card.catchphrase_period == 0
+    assert card.slots == {"a": "可覆盖"} and card.edge_levels == {"0": "line"}
+    assert "保留这条" in card.render()
+
+    # 单张坏卡（含 Int 溢出值）不能让 load_all 整体崩
+    (tmp_path / "inf.json").write_text('{"id":"inf","name":"坏","catchphrase_period":1e999}', encoding="utf-8")
+    cards = load_all(tmp_path)
+    assert {"weird", "inf"} <= set(cards)
+    assert cards["inf"].catchphrase_period == 0

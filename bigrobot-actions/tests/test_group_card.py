@@ -174,3 +174,24 @@ def test_partial_group_card_failure_does_not_retry_every_message():
     assert plugin._card_sync_done() is True
     assert asyncio.run(plugin.maybe_auto_sync_group_cards()) is None
     assert host.sync_calls == []
+
+
+def test_corrupt_card_sync_state_does_not_break_auto_sync_or_formatting():
+    from bigrobot_actions_core.group_card import format_sync_result
+
+    plugin, host = _plugin()
+    plugin._state_loaded = True
+    # 脏状态不能抛 ValueError；at 无效按「没做过」处理，随后能正常触发一次同步
+    plugin._card_sync_state = {"card": "BigRobot", "at": "昨天", "ok": "很多", "failed": {"x": 1}}
+    assert plugin._card_sync_done() is False
+    text = plugin.format_card_sync()
+    assert "群名片同步" in text
+    res = asyncio.run(plugin.maybe_auto_sync_group_cards())
+    assert res and res["ok"] == 1 and host.sync_calls
+    assert plugin._card_sync_done() is True
+
+    # 持久化里的 failures 不是列表 / 混入非对象项时，格式化仍能工作
+    text = format_sync_result({"card": "BigRobot", "total": 2, "ok": 0, "failed": 2,
+                               "failures": ["坏项", {"group_id": "100", "error": "无权限"}, {"group_id": "200"}]})
+    assert "100（无权限）" in text and "200（失败）" in text and "坏项" not in text
+    assert "群名片同步" in format_sync_result(None)

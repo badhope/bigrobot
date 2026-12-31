@@ -231,11 +231,12 @@ class AuditChain:
         return out
 
     def export_state(self) -> dict:
+        # 逐条浅拷贝：调用方改动导出文档（例如测试/离线校验前修改）不能反向污染内存里的审计链。
         return {
             "max_entries": self.max_entries,
             "anchor": self.anchor,
             "next_id": self.next_id,
-            "entries": list(self.entries),
+            "entries": [dict(e) for e in self.entries],
         }
 
     @classmethod
@@ -244,7 +245,7 @@ class AuditChain:
             return cls(max_entries=max_entries)
         try:
             next_id = int(state.get("next_id") or 1)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             next_id = 1
         chain = cls(
             max_entries=max_entries,
@@ -266,7 +267,7 @@ class AuditChain:
                         "payload": str(e["payload"]),
                         "hash": str(e["hash"]),
                     })
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, OverflowError):
                     continue
             chain.entries = cleaned
             if cleaned:
@@ -287,8 +288,17 @@ def verify_export_document(doc: Any) -> dict:
             res = {"ok": False, "checked": len(chain), "broken_at": None,
                    "reason": "Merkle 根不匹配（导出后被改动或根被替换）"}
         count = doc.get("count")
-        if res["ok"] and count is not None and int(count) != len(chain):
-            res = {"ok": False, "checked": len(chain), "broken_at": None,
-                   "reason": "条数与记录列表不一致"}
+        if res["ok"] and count is not None:
+            if isinstance(count, bool):
+                res = {"ok": False, "checked": len(chain), "broken_at": None,
+                       "reason": "条数字段不是有效整数"}
+            else:
+                try:
+                    claimed_count = int(count)
+                except (TypeError, ValueError, OverflowError):
+                    claimed_count = None
+                if claimed_count is None or claimed_count != len(chain):
+                    res = {"ok": False, "checked": len(chain), "broken_at": None,
+                           "reason": "条数与记录列表不一致" if claimed_count is not None else "条数字段不是有效整数"}
     res["merkle_root"] = chain.merkle_root()
     return res

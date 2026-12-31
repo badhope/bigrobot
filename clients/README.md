@@ -2,7 +2,7 @@
 
 一个**壳客户端**：把部署在服务器上的 BigRobot / LangBot 控制台包装成 Windows 桌面程序和 Android 应用。机器人后端、QQ 协议端和插件仍运行在服务器，客户端只负责连接、加载控制台并提供原生增强；不保存账号密码，也不内置机器人逻辑。
 
-当前模板版本：**1.2.0**（桌面 Electron + Android 原生 WebView）。
+当前模板版本：**1.2.1**（桌面 Electron + Android 原生 WebView）。
 
 ## 功能概览
 
@@ -11,7 +11,7 @@
 - **离线与恢复**：断线、HTTP 5xx、渲染进程崩溃进入离线恢复页并显示原因；打开离线页自动探测上次地址；桌面托盘后台监控（可关）使用 60s → 2m → 4m → 5m 指数退避，掉线/恢复通知；Android 网络恢复回调自动重载。
 - **原生集成**：桌面系统托盘（状态/环境名/延迟 + 重新连接 + 服务器设置 + 后台监控开关 + 关闭到托盘开关 + 启动静默最小化开关 + 开机自动启动开关）、窗口位置/大小/最大化保存、下载完成通知、打开下载目录、清除本地会话与缓存、单实例锁、快捷键（`Ctrl+W` 按「关闭到托盘」设置隐藏或关闭窗口）；Android 顶部刷新/加载进度/⋮ 更多菜单（分享当前页面、复制当前链接、清除登录状态与缓存、关于）、系统文件选择器（含多选）、JS `alert/confirm/prompt` 原生对话框、DownloadManager 下载（带 Cookie）、`blob:` 导出的可信页面保存桥、WebView 渲染进程崩溃重建、自适应图标。
 - **安全边界**：同源页面留在应用内，外链交系统浏览器；Android 外链 scheme 白名单；下载文件名过滤路径字符；blob 桥校验当前页面属于已连接服务器；不保存账号密码。
-- **逻辑测试**：桌面 URL/配置/档案/导入导出/退避/探测/开机自启动共 10 项 Node 单测；Android `ShellUtils` 纯 Java 逻辑有 31 项 JVM 断言，不依赖模拟器；两端 smoke 脚本可用于打包产物验证。
+- **逻辑测试**：桌面 URL/配置/档案/导入导出/退避/探测/开机自启动共 12 项 Node 单测；Android `ShellUtils` 纯 Java 逻辑有 50 项 JVM 断言，不依赖模拟器；两端 smoke 脚本可用于打包产物验证。
 
 ## Windows 桌面端（Electron）
 
@@ -43,7 +43,7 @@ export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 jav
 ./test/run_tests.sh                               # ShellUtils JVM 单测（无 javac 时同样需要 ECJ_JAR）
 ```
 
-- minSdk 26 / targetSdk 34，版本 1.2.0 (120)，包名 `top.badhope.bigrobot`。
+- minSdk 26 / targetSdk 34，版本 1.2.1 (121)，包名 `top.badhope.bigrobot`。
 - 首次打开填写控制台地址，可点击「测试连接」检查 `/healthz`，保存后进入控制台；支持最近地址芯片、清除本机登录状态与 ⋮ 菜单（分享/复制/清除/关于）。
 - 只允许同源页面在 WebView 内打开，其他 `http(s)` / `mailto` / `tel` 链接跳到系统应用；支持 HTTPS 与局域网 HTTP。
 - 普通文件下载交给系统 DownloadManager；控制台生成的 `blob:` 导出文件会校验页面来源后保存到下载目录（Android 10+ 走 MediaStore，无存储权限；Android 8–9 未授权时存应用专属下载目录）。
@@ -52,6 +52,6 @@ export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 jav
 
 ## 测试
 
-- `desktop/test/lib.test.cjs`：10 项，覆盖地址规范化、环境档案上限与改名、导入导出字段白名单、健康退避、错误分类、`/healthz` 探测与非 BigRobot 200/5xx 区分，以及 `launchAtLogin` 严格布尔持久化与导入导出白名单。
+- `desktop/test/lib.test.cjs`：12 项，覆盖地址规范化、环境档案上限与改名、导入导出字段白名单、健康退避、错误分类、`/healthz` 探测与非 BigRobot 200/5xx 区分、响应超长截断与慢速滴流总时限，以及 `launchAtLogin` 严格布尔持久化与导入导出白名单。
 - `desktop/test/electron-smoke.cjs`：需要 Playwright 与打包后的桌面可执行文件，通过环境变量 `PLAYWRIGHT_MODULE` 指定 Playwright 模块路径；走通设置页 → 环境命名 → 测试连接 → 控制台 → 断线离线页 → 重连。
-- `android/test/ShellUtilsTest.java` + `test/run_tests.sh`：31 项 JVM 断言（URL 规范化/host/健康响应/文件名清洗/MIME 扩展名）。
+- `android/test/ShellUtilsTest.java` + `test/run_tests.sh`：50 项 JVM 断言（URL 规范化/host 校验/严格同源/健康响应顶层扫描/文件名清洗/MIME 扩展名）。

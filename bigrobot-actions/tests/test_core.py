@@ -384,6 +384,15 @@ def test_audit_export_document_offline_verify_and_fingerprint():
     assert verify_export_document({**doc, "merkle_root": "0" * 64})["ok"] is False
     assert verify_export_document({**doc, "count": 99})["ok"] is False
     assert verify_export_document("not-a-doc")["ok"] is False
+    # 畸形 count / next_id / entry id 只能返回校验失败，不能抛异常
+    for bad_count in ("abc", {"n": 1}, float("inf"), True):
+        res = verify_export_document({**doc, "count": bad_count})
+        assert res["ok"] is False and "条数" in res["reason"]
+    res = verify_export_document({**doc, "next_id": float("inf")})
+    assert res["ok"] is True
+    weird = chain.export_document()
+    weird["entries"][0]["id"] = float("inf")
+    assert verify_export_document(weird)["ok"] is False
 
 
 def test_offline_verify_export_cli_valid_tampered_and_bad_input(tmp_path, capsys):

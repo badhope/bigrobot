@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import time
 
@@ -142,6 +143,68 @@ def _query_terms(query: str) -> list[str]:
 class RelationsStore:
     """可 JSON 持久化的群友印象库。"""
 
+    @staticmethod
+    def _as_num(value, default: float = 0.0) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        n = float(value)
+        return n if math.isfinite(n) else default
+
+    @staticmethod
+    def _as_int(value, default: int = 0) -> int:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        n = float(value)
+        if not math.isfinite(n):
+            return default
+        try:
+            return int(n)
+        except (OverflowError, ValueError):
+            return default
+
+    @classmethod
+    def _clean_member(cls, raw: dict) -> dict | None:
+        uid = _s(raw.get("user_id"))
+        if not uid:
+            return None
+        m = dict(raw)
+        m["user_id"] = uid
+        m["scope_id"] = _s(raw.get("scope_id"))
+        m["name"] = clean_text(raw.get("name"), 24)
+        aliases = raw.get("aliases")
+        m["aliases"] = [a for a in (clean_text(x, ALIAS_MAX) for x in aliases if isinstance(x, str)) if a] if isinstance(aliases, list) else []
+        notes = raw.get("notes")
+        m["notes"] = [n for n in (clean_text(x, 60) for x in notes if isinstance(x, str)) if n] if isinstance(notes, list) else []
+        m["updated"] = cls._as_num(raw.get("updated"))
+        m["first_seen"] = cls._as_num(raw.get("first_seen"))
+        m["last_seen"] = cls._as_num(raw.get("last_seen"))
+        m["msg_count"] = max(0, cls._as_int(raw.get("msg_count")))
+        if isinstance(raw.get("title"), str):
+            m["title"] = clean_text(raw.get("title"), 12)
+        elif "title" in m:
+            m.pop("title", None)
+        return m
+
+    @classmethod
+    def _clean_group(cls, raw: dict) -> dict:
+        g = dict(raw)
+        g["name"] = clean_text(raw.get("name"), 40)
+        notes = raw.get("notes")
+        g["notes"] = [clean_text(x, 80) for x in notes if isinstance(x, str) and clean_text(x, 80)] if isinstance(notes, list) else []
+        g["updated"] = cls._as_num(raw.get("updated"))
+        return g
+
+    @classmethod
+    def _clean_last_speaker(cls, raw: dict) -> dict | None:
+        uid = _s(raw.get("user_id"))
+        if not uid:
+            return None
+        return {
+            "user_id": uid,
+            "name": clean_text(raw.get("name"), 24),
+            "at": cls._as_num(raw.get("at")),
+        }
+
     def __init__(self):
         self.members: dict[str, dict] = {}
         self.groups: dict[str, dict] = {}
@@ -175,22 +238,33 @@ class RelationsStore:
             return
         members = data.get("members")
         if isinstance(members, dict):
-            self.members = {
-                str(k): v for k, v in members.items()
-                if isinstance(v, dict) and v.get("user_id")
-            }
+            cleaned_members = {}
+            for k, v in members.items():
+                if not isinstance(v, dict):
+                    continue
+                m = self._clean_member(v)
+                if m is None:
+                    continue
+                if not m["scope_id"]:
+                    m["scope_id"] = _s(k).rsplit(":", 1)[0]
+                cleaned_members[str(k)] = m
+            self.members = cleaned_members
         groups = data.get("groups")
         if isinstance(groups, dict):
             self.groups = {
-                str(k): v for k, v in groups.items()
+                str(k): self._clean_group(v) for k, v in groups.items()
                 if isinstance(v, dict)
             }
         last = data.get("last_speaker")
         if isinstance(last, dict):
-            self.last_speaker = {
-                str(k): v for k, v in last.items()
-                if isinstance(v, dict) and v.get("user_id")
-            }
+            cleaned_last = {}
+            for k, v in last.items():
+                if not isinstance(v, dict):
+                    continue
+                cur = self._clean_last_speaker(v)
+                if cur is not None:
+                    cleaned_last[str(k)] = cur
+            self.last_speaker = cleaned_last
         recent = data.get("recent")
         if isinstance(recent, dict):
             cleaned = {}
@@ -209,7 +283,7 @@ class RelationsStore:
                         "name": name,
                         "text": text,
                         "kind": clean_text(row.get("kind") or "text", 8) or "text",
-                        "ts": int(row.get("ts") or 0),
+                        "ts": self._as_int(row.get("ts")),
                     })
                 if rows:
                     cleaned[_s(gid)] = rows
@@ -217,8 +291,9 @@ class RelationsStore:
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in list(self.stats):
-                if isinstance(stats.get(k), int):
-                    self.stats[k] = stats[k]
+                val = stats.get(k)
+                if isinstance(val, int) and not isinstance(val, bool):
+                    self.stats[k] = val
 
     # ------------------------------------------------------------------ keys
 

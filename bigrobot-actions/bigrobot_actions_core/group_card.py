@@ -151,11 +151,14 @@ async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name
 
 
 def format_sync_result(res: dict) -> str:
+    if not isinstance(res, dict):
+        res = {}
     text = (
         f"群名片同步：{res.get('card', 'BigRobot')}，"
         f"共 {res.get('total', 0)} 个群，成功 {res.get('ok', 0)}，失败 {res.get('failed', 0)}。"
     )
-    failures = res.get("failures") or []
+    raw_failures = res.get("failures")
+    failures = [f for f in raw_failures if isinstance(f, dict)] if isinstance(raw_failures, list) else []
     if failures:
         def _one(f: dict) -> str:
             detail = str(f.get("error", "失败"))

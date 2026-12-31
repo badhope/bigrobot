@@ -269,3 +269,14 @@ def test_resolve_onebot_http_brackets_ipv6_and_skips_bad_entries(plugin, tmp_pat
     cfg.write_text(json.dumps({"network": {"httpServers": [{"enable": True, "port": 99999}]}}), encoding="utf-8")
     with pytest.raises(RuntimeError, match="找不到"):
         plugin._resolve_onebot_http()
+
+    # 合法 JSON 但结构不对（数组 / network 不是对象 / httpServers 不是列表）时跳过，不能崩
+    cfg.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="找不到"):
+        plugin._resolve_onebot_http()
+    cfg.write_text(json.dumps({"network": "oops"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="找不到"):
+        plugin._resolve_onebot_http()
+    cfg.write_text(json.dumps({"network": {"httpServers": {"host": "127.0.0.1"}}}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="找不到"):
+        plugin._resolve_onebot_http()

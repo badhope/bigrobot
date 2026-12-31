@@ -236,3 +236,37 @@ def test_search_memories_scoped_scored_and_formatted(store):
     text = store.format_recall(hits, "美式")
     assert "和「美式」相关的印象" in text and "喜欢喝美式" in text
     assert "没找到" in store.format_recall([], "火星")
+
+
+def test_load_dict_sanitizes_corrupt_scalars_and_containers():
+    from bigrobot_relations_core.store import RelationsStore
+
+    bad = RelationsStore()
+    bad.load_dict({
+        "members": {
+            "100:2001": {
+                "user_id": 2001, "scope_id": "100", "name": "小林",
+                "aliases": "不是列表", "notes": ["喜欢喝美式", {"bad": True}, 3],
+                "updated": "昨天", "msg_count": "很多", "first_seen": float("inf"),
+                "last_seen": None, "title": 123,
+            },
+            "100:bad": "not-a-dict",
+        },
+        "groups": {"100": {"name": "测试群", "notes": ["群规", 5], "updated": object()}},
+        "last_speaker": {"group_100": {"user_id": 2001, "name": "小林", "at": "刚刚"}},
+        "recent": {"100": [{"name": "小林", "text": "在吗", "ts": "坏时间"}]},
+        "stats": {"notes_added": True, "aliases_added": 3, "injected": "9"},
+    })
+    m = bad.get_member("100", "2001")
+    assert m is not None and m["aliases"] == [] and m["notes"] == ["喜欢喝美式"]
+    assert m["updated"] == 0.0 and m["msg_count"] == 0 and "title" not in m
+    assert bad.groups["100"]["notes"] == ["群规"]
+    assert bad.last_speaker["group_100"]["at"] == 0.0
+    assert bad.recent["100"][0]["ts"] == 0
+    # 布尔值不能冒充统计数字；非法值保留默认 0
+    assert bad.stats["notes_added"] == 0 and bad.stats["aliases_added"] == 3 and bad.stats["injected"] == 0
+    # 清洗后的数据可以正常渲染，不再抛异常
+    assert "小林" in bad.format_self("100", "2001")
+    assert "小林" in bad.format_member_list("100")
+    bad.remember_member("100", "2002", "小周", group_name="测试群", title="管理\x00员")
+    assert bad.get_member("100", "2002")["title"] == "管理员"

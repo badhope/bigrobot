@@ -103,7 +103,7 @@ def parse_edge_overrides(raw) -> dict[str, int]:
             continue
         try:
             out[pid.strip()] = normalize_edge_level(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
     return out
 

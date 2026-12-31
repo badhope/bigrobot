@@ -179,7 +179,9 @@ function describeProbeError(err) {
   return `连接失败${code ? '（' + code + '）' : ''}`;
 }
 
-/** 探测 /healthz；超时与网络异常都变成可读结果，不抛异常。 */
+const MAX_PROBE_BODY_BYTES = 4096;
+
+/** 探测 /healthz；超时（总时长 + 空闲）、超长响应与网络异常都变成可读结果，不抛异常。 */
 function probeServer(base, timeoutMs = 5000) {
   const timeout = Math.max(1000, Math.min(Number(timeoutMs) || 5000, 15000));
   return new Promise((resolve) => {
@@ -204,17 +206,53 @@ function probeServer(base, timeoutMs = 5000) {
     }
     const started = Date.now();
     const lib = target.protocol === 'https:' ? https : http;
-    const req = lib.request(
+    let settled = false;
+    let req = null;
+    let timer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ latencyMs: Date.now() - started, url: normalized, ...result });
+    };
+    const fail = (err) => finish({
+      ok: false,
+      status: 0,
+      bigrobot: false,
+      message: describeProbeError(err),
+    });
+    req = lib.request(
       target,
       { method: 'GET', timeout, headers: { Accept: 'application/json,text/plain,*/*' } },
       (res) => {
         let body = '';
+        let bodyBytes = 0;
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
-          if (body.length < 4096) body += chunk;
+          if (settled) return;
+          const chunkBytes = Buffer.byteLength(chunk, 'utf8');
+          if (bodyBytes + chunkBytes > MAX_PROBE_BODY_BYTES) {
+            const status = res.statusCode || 0;
+            const ok = status >= 200 && status < 400;
+            // 超长响应直接断开连接，别把整页 HTML/文件拖进健康检查。
+            finish({
+              ok,
+              status,
+              bigrobot: false,
+              message: ok
+                ? `地址可访问（HTTP ${status}），但健康检查响应超过 ${MAX_PROBE_BODY_BYTES} 字节，未识别为 BigRobot`
+                : `服务返回 HTTP ${status}`,
+            });
+            res.destroy();
+            req.destroy();
+            return;
+          }
+          bodyBytes += chunkBytes;
+          body += chunk;
         });
+        res.on('error', fail);
         res.on('end', () => {
-          const latencyMs = Date.now() - started;
+          if (settled) return;
           let payload = null;
           try {
             payload = JSON.parse(body);
@@ -225,26 +263,22 @@ function probeServer(base, timeoutMs = 5000) {
           const status = res.statusCode || 0;
           const ok = status >= 200 && status < 400;
           let message;
-          if (ok && bigrobot) message = `已连接 BigRobot 服务（${latencyMs} ms）`;
+          if (ok && bigrobot) message = `已连接 BigRobot 服务（${Date.now() - started} ms）`;
           else if (ok) message = `地址可访问（HTTP ${status}），但未识别为 BigRobot 健康检查响应`;
           else message = `服务返回 HTTP ${status}`;
-          resolve({ ok, status, latencyMs, bigrobot, message, url: normalized });
+          finish({ ok, status, bigrobot, message });
         });
       },
     );
+    // socket timeout 只管空闲；再加一个总时长定时器，防慢速滴流无限拖延。
+    timer = setTimeout(() => {
+      fail(new Error('timeout'));
+      req.destroy();
+    }, timeout);
     req.on('timeout', () => {
       req.destroy(new Error('timeout'));
     });
-    req.on('error', (err) => {
-      resolve({
-        ok: false,
-        status: 0,
-        latencyMs: Date.now() - started,
-        bigrobot: false,
-        message: describeProbeError(err),
-        url: normalized,
-      });
-    });
+    req.on('error', fail);
     req.end();
   });
 }

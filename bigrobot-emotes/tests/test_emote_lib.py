@@ -202,3 +202,20 @@ def test_pick_cooldown_expansion_uses_near_best_fresh():
     # 连续挑：精确命中进入冷却后，近分数未冷却的「猫娘」顶上
     got = [lib.pick("猫")["data"] for _ in range(3)]
     assert got.count("https://a/cat.png") >= 1 and "https://a/catgirl.png" in got
+
+
+def test_malformed_persisted_items_do_not_crash_and_respect_max_items():
+    lib = _lib(
+        [
+            {"kind": "image", "summary": "旧", "data": "https://a/1.png", "ts": "昨天"},
+            {"kind": "image", "summary": "坏", "data": "https://a/2.png", "ts": {"bad": 1}},
+            {"kind": "image", "summary": "无穷", "data": "https://a/3.png", "ts": float("inf")},
+            {"kind": "image", "summary": "好", "data": "https://a/4.png", "ts": 12.5},
+            "不是字典",
+        ],
+        max_items=2,
+    )
+    assert [it["summary"] for it in lib.items] == ["无穷", "好"]
+    assert all(it["ts"] == 0.0 for it in lib.items if it["summary"] != "好")
+    assert [it["ts"] for it in lib.items if it["summary"] == "好"] == [12.5]
+    assert len(lib.export()["items"]) == 2

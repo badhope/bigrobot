@@ -2,12 +2,9 @@ package top.badhope.bigrobot;
 
 import java.net.URI;
 import java.util.Locale;
-import java.util.regex.Pattern;
 
 /** 与 Android 框架解耦的纯 Java 工具，供 MainActivity 与 JVM 单测共用。 */
 public final class ShellUtils {
-    private static final Pattern HEALTH_CODE = Pattern.compile("\"code\"\\s*:\\s*0");
-
     private ShellUtils() {}
 
     public static String normalizeUrl(String raw) {
@@ -29,6 +26,10 @@ public final class ShellUtils {
         }
         String host = uri.getHost();
         if (host == null || host.isEmpty()) return "";
+        int port = uri.getPort();
+        // Java 的 URI 不校验端口范围（:99999 也能过），空端口（host:）也会残留进地址；这里统一拒绝。
+        if (port > 65535 || port < -1) return "";
+        if (port == -1 && authority.endsWith(":")) return "";
         String path = uri.getRawPath();
         if (path == null) path = "";
         while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
@@ -46,8 +47,138 @@ public final class ShellUtils {
         }
     }
 
+    /** 严格同源（协议 + 主机 + 有效端口），未省略端口时按协议默认端口补全。 */
+    public static boolean isSameOrigin(String a, String b) {
+        URI x = parseHttpUri(a);
+        URI y = parseHttpUri(b);
+        if (x == null || y == null) return false;
+        if (!x.getScheme().equalsIgnoreCase(y.getScheme())) return false;
+        if (effectivePort(x) != effectivePort(y)) return false;
+        String hx = normalizedHost(x.getHost());
+        String hy = normalizedHost(y.getHost());
+        return !hx.isEmpty() && hx.equals(hy);
+    }
+
+    private static URI parseHttpUri(String raw) {
+        if (raw == null) return null;
+        URI uri;
+        try {
+            uri = new URI(raw.trim());
+        } catch (Exception e) {
+            return null;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null) return null;
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return null;
+        if (uri.getRawUserInfo() != null) return null;
+        String authority = uri.getRawAuthority();
+        if (authority == null || authority.isEmpty() || authority.contains("@")) return null;
+        if (uri.getHost() == null || uri.getHost().isEmpty()) return null;
+        int port = uri.getPort();
+        if (port > 65535 || port < -1) return null;
+        if (port == -1 && authority.endsWith(":")) return null;
+        return uri;
+    }
+
+    private static int effectivePort(URI uri) {
+        int port = uri.getPort();
+        if (port != -1) return port;
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    private static String normalizedHost(String host) {
+        String h = host == null ? "" : host.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
+        return h;
+    }
+
+    /** 只认顶层 JSON 对象的 "code" 字段且值必须恰好是整数 0（不接受 0.5、字符串或嵌套对象里的 code）。 */
     public static boolean isHealthPayload(String body) {
-        return body != null && HEALTH_CODE.matcher(body).find();
+        if (body == null) return false;
+        String s = body.trim();
+        int len = s.length();
+        if (len < 2 || s.charAt(0) != '{' || s.charAt(len - 1) != '}') return false;
+        int end = len - 1;
+        int i = 1;
+        boolean codeZero = false;
+        while (true) {
+            i = skipWs(s, i, end);
+            if (i >= end) return false;
+            if (s.charAt(i) != '"') return false;
+            int[] next = new int[1];
+            String key = readString(s, i, end, next);
+            if (key == null) return false;
+            i = skipWs(s, next[0], end);
+            if (i >= end || s.charAt(i) != ':') return false;
+            int valStart = skipWs(s, i + 1, end);
+            if (valStart >= end) return false;
+            int valEnd = skipValue(s, valStart, end);
+            if (valEnd < 0) return false;
+            if ("code".equals(key)) {
+                codeZero = "0".equals(s.substring(valStart, valEnd));
+            }
+            i = skipWs(s, valEnd, end);
+            if (i >= end) return true && codeZero;
+            if (s.charAt(i) != ',') return false;
+            i++;
+        }
+    }
+
+    private static int skipWs(String s, int i, int end) {
+        while (i < end && Character.isWhitespace(s.charAt(i))) i++;
+        return i;
+    }
+
+    /** 读一个 JSON 字符串（含转义），返回原始内容，next[0] 指向结束引号之后。 */
+    private static String readString(String s, int start, int end, int[] next) {
+        if (start >= end || s.charAt(start) != '"') return null;
+        int i = start + 1;
+        while (i < end) {
+            char c = s.charAt(i);
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == '"') {
+                next[0] = i + 1;
+                return s.substring(start + 1, i);
+            }
+            i++;
+        }
+        return null;
+    }
+
+    /** 跳过一个 JSON 值，返回结束位置；结构不完整返回 -1。 */
+    private static int skipValue(String s, int start, int end) {
+        if (start >= end) return -1;
+        char first = s.charAt(start);
+        if (first == '"') {
+            int[] next = new int[1];
+            return readString(s, start, end, next) == null ? -1 : next[0];
+        }
+        if (first == '{' || first == '[') {
+            int depth = 0;
+            int i = start;
+            while (i < end) {
+                char c = s.charAt(i);
+                if (c == '"') {
+                    int[] next = new int[1];
+                    if (readString(s, i, end, next) == null) return -1;
+                    i = next[0];
+                    continue;
+                }
+                if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']') {
+                    depth--;
+                    if (depth == 0) return i + 1;
+                }
+                i++;
+            }
+            return -1;
+        }
+        int i = start;
+        while (i < end && s.charAt(i) != ',' && s.charAt(i) != '}' && !Character.isWhitespace(s.charAt(i))) i++;
+        return i;
     }
 
     public static String extForMime(String mime) {

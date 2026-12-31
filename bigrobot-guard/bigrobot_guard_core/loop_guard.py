@@ -26,6 +26,7 @@ LangBot 适配：
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import statistics
@@ -355,18 +356,62 @@ class LoopGuard:
 
     # ---------------- 状态导出 / 导入（LangBot 插件存储） ----------------
 
+    @staticmethod
+    def _num(value, default: float = 0.0) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        n = float(value)
+        return n if math.isfinite(n) else default
+
+    @classmethod
+    def _as_int(cls, value, default: int = 0) -> int:
+        n = cls._num(value, float(default))
+        try:
+            return int(n)
+        except (OverflowError, ValueError):
+            return default
+
+    @classmethod
+    def _clean_mutes(cls, raw) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for k, v in raw.items():
+            if not isinstance(k, str) or ":" not in k or not isinstance(v, dict):
+                continue
+            chat, peer = k.rsplit(":", 1)
+            if not chat or not peer:
+                continue
+            out[k] = {
+                "until": cls._num(v.get("until")),
+                "reason": str(v.get("reason") or "mute")[:80],
+                "hits": max(1, cls._as_int(v.get("hits"), 1)),
+                "drops": max(0, cls._as_int(v.get("drops"), 0)),
+                "at": cls._num(v.get("at")),
+            }
+        return out
+
+    @classmethod
+    def _clean_history(cls, raw) -> dict:
+        if not isinstance(raw, dict):
+            return {}
+        out: dict = {}
+        for k, v in raw.items():
+            if not isinstance(k, str) or ":" not in k or not isinstance(v, dict):
+                continue
+            out[k] = {"hits": max(0, cls._as_int(v.get("hits"), 0)), "at": cls._num(v.get("at"))}
+        return out
+
     def export_state(self) -> dict:
         return {"mutes": self._mutes, "history": self._history}
 
     def import_state(self, data: dict) -> None:
         if not isinstance(data, dict):
             return
-        mutes = data.get("mutes")
-        if isinstance(mutes, dict):
-            self._mutes = {k: v for k, v in mutes.items() if isinstance(v, dict)}
-        history = data.get("history")
-        if isinstance(history, dict):
-            self._history = {k: v for k, v in history.items() if isinstance(v, dict)}
+        if isinstance(data.get("mutes"), dict):
+            self._mutes = self._clean_mutes(data.get("mutes"))
+        if isinstance(data.get("history"), dict):
+            self._history = self._clean_history(data.get("history"))
         self._prune_mutes(self._now())
         self._dirty = False
 
@@ -413,13 +458,13 @@ class LoopGuard:
             data = json.loads(self._path.read_text(encoding="utf-8") or "{}")
         except (OSError, ValueError):
             return
-        mutes = data.get("mutes")
-        if isinstance(mutes, dict):
-            self._mutes = {k: v for k, v in mutes.items() if isinstance(v, dict)}
+        if not isinstance(data, dict):
+            return
+        if isinstance(data.get("mutes"), dict):
+            self._mutes = self._clean_mutes(data.get("mutes"))
             self._prune_mutes(self._now())
-        history = data.get("history")
-        if isinstance(history, dict):
-            self._history = {k: v for k, v in history.items() if isinstance(v, dict)}
+        if isinstance(data.get("history"), dict):
+            self._history = self._clean_history(data.get("history"))
 
     def _save(self) -> None:
         self._dirty = True

@@ -84,6 +84,8 @@ class BigRobotEmotesPlugin(BasePlugin):
         self.emote_dir = cfg.emote_dir
         self.library.base_dir = self.emote_dir
         self.library.max_items = cfg.max_emotes
+        if len(self.library.items) > cfg.max_emotes:
+            self.library.items = self.library.items[-cfg.max_emotes:]
 
     async def ensure_ready(self) -> None:
         self.sync_config()
