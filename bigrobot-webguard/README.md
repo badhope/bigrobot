@@ -1,7 +1,7 @@
 # bigrobot-webguard — SSRF 安全网页抓取
 
 从 BigRobot 的 `core/url_guard.py` 与抓取工具边界移植、按 LangBot 插件形态重写的安全抓取插件
-（v0.0.7，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
+（v0.0.8，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
 
 ## 拦住什么
 
@@ -25,7 +25,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-webguard-0.0.7.lbpkg
+lbp install dist/badhope-bigrobot-webguard-0.0.8.lbpkg
 pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx
 ```
 
@@ -66,6 +66,8 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 
 `search_web(query, limit?)`：返回搜索结果列表（标题/链接/摘要），结果条数受 `search_results`（3–8）约束；受 `search_enabled` 开关控制。
 
+搜索请求与抓取共用安全边界：默认逐跳校验 URL、把域名解析为公网 IP 后固定连接（`Host` 头与 TLS SNI 保留原域名、多 IP 重试、每跳重新解析），拒绝内网解析与内网重定向；返回的 RSS 必须是 `<rss>` 根且每条链接仅保留合法 `http/https` 地址（过滤 `javascript:`/`data:`/带账号密码的链接），摘要压成纯文本并截到 320 字。
+
 ## 命令（`/webguard`，管理员）
 
 | 子命令 | 别名 | 作用 |
@@ -76,16 +78,17 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 81 passed
+python -m pytest tests -q   # 85 passed
 lbp build
 ```
 
 覆盖：配置解析与 manifest 默认值、协议/userinfo/控制字符/畸形端口/超长 URL 拒绝、私有/回环/链路本地/多播/保留/IPv4-mapped/元数据地址判定、
 DNS 多 IP 任一非公网即拒、重定向逐跳校验与跳数上限、非法跳转协议、非文本 Content-Type、流式字节上限、
-HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底、DNS 固定连接（Host/SNI/换 IP 重试/逐跳重解析/内网解析拒绝）、HTML 与 DOCX 的 Markdown 结构输出、插件配置与命令。
+HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底、DNS 固定连接（Host/SNI/换 IP 重试/逐跳重解析/内网解析拒绝）、HTML 与 DOCX 的 Markdown 结构输出、联网搜索（固定 IP + Host/SNI、换 IP 重试、重定向复查与内网拦截、非 RSS/畸形 XML/超时/超大响应处理、危险结果协议过滤）、搜索工具开关与 limit 钳制、插件配置与命令。
 
 ## 已知边界
 
-- **DNS 重绑定**：默认路径已通过“校验后固定公网 IP 连接 + Host/SNI 保留域名”消除 TOCTOU；若宿主显式注入自定义 `url_checker` 而不传 `resolver`，则沿用注入的校验器行为（为了测试与自定义解析器兼容）。
+- **DNS 重绑定**：默认路径（抓取与搜索）已通过“校验后固定公网 IP 连接 + Host/SNI 保留域名”消除 TOCTOU；若宿主显式注入自定义 `url_checker` 而不传 `resolver`，则沿用注入的校验器行为（为了测试与自定义解析器兼容）。
+- **搜索结果自身页面**：只过滤返回链接的协议与账号信息，不预先抓取/校验第三方结果页；真正打开时走 `safe_fetch_url` 的完整 SSRF 护栏。
 - 不执行 JavaScript；需要渲染的 SPA 页面只能抓到静态壳。
 - 不解析非 PDF/DOCX 的二进制文档（老式 .doc、xlsx 等不读）。

@@ -367,10 +367,14 @@ class BigRobotRelationsPlugin(BasePlugin):
                     if not isinstance(srv, dict) or not srv.get("enable", True):
                         continue
                     host = str(srv.get("host") or "127.0.0.1").strip()
+                    if any(ch in host for ch in "/?#@ \t\r\n"):
+                        continue
                     if host in ("0.0.0.0", "::", "[::]"):
                         host = "127.0.0.1"
+                    elif ":" in host and not (host.startswith("[") and host.endswith("]")):
+                        host = f"[{host}]"
                     port = as_int(srv.get("port"), 3000)
-                    if port <= 0:
+                    if not 1 <= port <= 65535:
                         continue
                     return f"http://{host}:{port}", str(srv.get("token") or "")
         raise RuntimeError("找不到可用的 NapCat OneBot HTTP 配置")

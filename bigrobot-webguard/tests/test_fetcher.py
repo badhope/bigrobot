@@ -398,3 +398,212 @@ def test_html_and_docx_markdown_structure_output():
     assert "# 一级标题" in r["text"] and "- 列表项" in r["text"]
     assert "| 项目 | 内容 |" in r["text"] and "| --- | --- |" in r["text"]
     assert "b\\|b" in r["text"]
+
+
+# ---------------- 第 13 站：搜索也要固定公网 IP（防 DNS rebinding）+ 搜索单测 ----------------
+
+BING_HOST = "www.bing.com"
+PIN_A = "93.184.216.34"
+PIN_B = "93.184.216.35"
+
+
+def _search_checker(url: str) -> str:
+    p = urlparse(url)
+    if p.scheme not in ("http", "https"):
+        raise UnsafeUrl("只支持 http/https")
+    host = (p.hostname or "").lower()
+    if host in (EVIL_HOST, "169.254.169.254", "127.0.0.1"):
+        raise UnsafeUrl("拒绝访问内网地址")
+    if host not in (BING_HOST, CDN_HOST):
+        raise UnsafeUrl("未知主机")
+    return url
+
+
+def _rss(items):
+    body = "".join(
+        f"<item><title>{t}</title><link>{u}</link><description>{d}</description></item>"
+        for t, u, d in items
+    )
+    return f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>{body}</channel></rss>'
+
+
+def test_search_web_pins_public_ip_sends_host_and_sni_and_parses_rss():
+    seen = []
+    xml = _rss([
+        ("结果一", "https://ok.test/1", "&lt;b&gt;摘要一&lt;/b&gt; 内容"),
+        ("结果二", "https://ok.test/2", "摘要二"),
+        ("危险脚本", "javascript:alert(1)", "应被过滤"),
+        ("带账号", "https://user:pass@ok.test/3", "应被过滤"),
+        ("结果三", "https://ok.test/3?q=1", "很长的摘要" * 120),
+        ("结果四", "https://ok.test/4", "超出条数上限"),
+    ])
+
+    def handler(request):
+        seen.append((request.url.host, request.url.path, request.headers.get("host"),
+                     request.extensions.get("sni_hostname"), dict(request.url.params)))
+        return httpx.Response(200, text=xml, headers={"content-type": "application/rss+xml"})
+
+    resolve_calls = []
+
+    def resolver(host, port):
+        resolve_calls.append((host, port))
+        return [PIN_A, "2606:2800:220:1:248:1893:25c8:1946"]
+
+    r = asyncio.run(fetcher.search_web(
+        "  中文 测试  ", limit=3, url_checker=_search_checker,
+        transport=httpx.MockTransport(handler), resolver=resolver,
+    ))
+    assert r["ok"] is True and r["count"] == 3 and r["engine"] == "bing-rss"
+    assert r["query"] == "中文 测试"
+    assert [x["title"] for x in r["results"]] == ["结果一", "结果二", "结果三"]
+    assert r["results"][0]["snippet"] == "摘要一 内容"
+    assert r["results"][2]["snippet"].endswith("…") and len(r["results"][2]["snippet"]) <= 321
+    assert resolve_calls == [(BING_HOST, 443)]
+    assert seen[0][0] == PIN_A and seen[0][1] == "/search"
+    assert seen[0][2] == BING_HOST and seen[0][3] == BING_HOST
+    assert seen[0][4]["format"] == "rss" and seen[0][4]["q"] == "中文 测试"
+
+
+def test_search_web_redirect_is_rechecked_and_re_pinned_each_hop():
+    calls = []
+    resolver_calls = []
+    xml = _rss([("跳转结果", "https://ok.test/after", "摘要")])
+
+    def resolver(host, port):
+        resolver_calls.append(host)
+        return [PIN_A] if host == BING_HOST else [PIN_B]
+
+    def handler(request):
+        calls.append((request.url.host, request.url.path, request.headers.get("host")))
+        if request.url.path == "/search":
+            return httpx.Response(302, headers={"location": f"https://{CDN_HOST}/rss"})
+        return httpx.Response(200, text=xml, headers={"content-type": "application/rss+xml"})
+
+    r = asyncio.run(fetcher.search_web(
+        "redirect ok", url_checker=_search_checker,
+        transport=httpx.MockTransport(handler), resolver=resolver,
+    ))
+    assert r["ok"] is True and r["count"] == 1
+    assert resolver_calls == [BING_HOST, CDN_HOST]
+    assert calls == [(PIN_A, "/search", BING_HOST), (PIN_B, "/rss", CDN_HOST)]
+
+
+def test_search_web_blocks_unsafe_redirect_private_resolution_and_errors(monkeypatch):
+    # 重定向到内网：在请求前就被拦下
+    called = []
+
+    def redirect_internal(request):
+        called.append(request.url.host)
+        return httpx.Response(302, headers={"location": f"http://{EVIL_HOST}/secret"})
+
+    r = asyncio.run(fetcher.search_web(
+        "to internal", url_checker=_search_checker,
+        transport=httpx.MockTransport(redirect_internal),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r["ok"] is False and "搜索重定向不能访问" in r["error"]
+    assert called == [PIN_A]
+
+    # 解析到内网地址：整体拒绝、零请求
+    def must_not_call(request):
+        raise AssertionError("不应发出请求")
+
+    r2 = asyncio.run(fetcher.search_web(
+        "private dns", url_checker=_search_checker,
+        transport=httpx.MockTransport(must_not_call),
+        resolver=lambda host, port: ["10.0.0.5", "127.0.0.1"],
+    ))
+    assert r2["ok"] is False and "搜索服务地址不能访问" in r2["error"]
+
+    # 第一个公网 IP 连接失败时切换下一个 IP
+    tried = []
+
+    def flaky(request):
+        tried.append(request.url.host)
+        if request.url.host == PIN_A:
+            raise httpx.ConnectError("first down", request=request)
+        return httpx.Response(200, text=_rss([("备用 IP", "https://ok.test/2", "ok")]),
+                              headers={"content-type": "application/rss+xml"})
+
+    r3 = asyncio.run(fetcher.search_web(
+        "flaky", url_checker=_search_checker, transport=httpx.MockTransport(flaky),
+        resolver=lambda host, port: [PIN_A, PIN_B],
+    ))
+    assert r3["ok"] is True and tried == [PIN_A, PIN_B]
+
+    # 全部 IP 连接失败 -> 搜索请求失败
+    def down(request):
+        raise httpx.ConnectError("all down", request=request)
+
+    r4 = asyncio.run(fetcher.search_web(
+        "down", url_checker=_search_checker, transport=httpx.MockTransport(down),
+        resolver=lambda host, port: [PIN_A, PIN_B],
+    ))
+    assert r4["ok"] is False and "搜索请求失败" in r4["error"]
+
+    # 超时 / 非法 XML / HTTP 错误 / 响应过大 / 重定向缺少或过多 Location
+    def timeout(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    r5 = asyncio.run(fetcher.search_web(
+        "timeout", url_checker=_search_checker, transport=httpx.MockTransport(timeout),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r5["ok"] is False and "搜索超时" in r5["error"]
+
+    r6 = asyncio.run(fetcher.search_web(
+        "bad xml", url_checker=_search_checker,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text="<html>not rss</html>")),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r6["ok"] is False and "搜索结果解析失败" in r6["error"]
+
+    r7 = asyncio.run(fetcher.search_web(
+        "http 503", url_checker=_search_checker,
+        transport=httpx.MockTransport(lambda req: httpx.Response(503)),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r7["ok"] is False and "HTTP 503" in r7["error"]
+
+    calls = {"n": 0}
+
+    def no_redirects(request):
+        calls["n"] += 1
+        return httpx.Response(302)
+
+    r8 = asyncio.run(fetcher.search_web(
+        "no loc", url_checker=_search_checker, transport=httpx.MockTransport(no_redirects),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r8["ok"] is False and "缺少 Location" in r8["error"]
+
+    def loop(request):
+        calls["n"] += 1
+        return httpx.Response(302, headers={"location": "/again"})
+
+    calls["n"] = 0
+    r9 = asyncio.run(fetcher.search_web(
+        "loop", url_checker=_search_checker, transport=httpx.MockTransport(loop),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r9["ok"] is False and "重定向过多" in r9["error"] and calls["n"] == 4
+
+    monkeypatch.setattr(fetcher, "MAX_BYTES", 64)
+    r10 = asyncio.run(fetcher.search_web(
+        "big", url_checker=_search_checker,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text="x" * 500)),
+        resolver=lambda host, port: [PIN_A],
+    ))
+    assert r10["ok"] is False and "响应过大" in r10["error"]
+
+    # 空 query 直接报错；非法初始 URL 在请求前被 checker 拒绝
+    r11 = asyncio.run(fetcher.search_web("   ", transport=httpx.MockTransport(must_not_call)))
+    assert r11["ok"] is False and "搜索词为空" in r11["error"]
+
+    def deny_all(url):
+        raise UnsafeUrl("拒绝访问内网地址")
+
+    r12 = asyncio.run(fetcher.search_web(
+        "bad url", url_checker=deny_all, transport=httpx.MockTransport(must_not_call),
+    ))
+    assert r12["ok"] is False and "拒绝访问内网地址" in r12["error"]

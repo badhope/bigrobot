@@ -487,14 +487,42 @@ async def safe_fetch(
         content_type=content_type,
     )
 
+def _search_error(query: str, error: str) -> dict:
+    return {"ok": False, "query": query, "engine": "bing-rss", "results": [], "error": error}
+
+
+def _clean_result_link(link: str) -> str:
+    """搜索结果链接只保留合法的 http/https 绝对地址，过滤 javascript:/data: 等危险协议。"""
+    link = (link or "").strip()
+    if not link or any(ord(ch) < 0x20 for ch in link):
+        return ""
+    try:
+        parsed = urlparse(link)
+        host = parsed.hostname
+    except ValueError:
+        return ""
+    if (parsed.scheme or "").lower() not in ("http", "https") or not host:
+        return ""
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    return link
+
+
 async def search_web(
     query: str,
     *,
     limit: int = 5,
     timeout_s: float = 15.0,
+    url_checker: Optional[UrlChecker] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
+    resolver: Optional[IpResolver] = None,
 ) -> dict:
-    """用必应 RSS 搜索结果做轻量联网搜索，返回标题/链接/摘要。"""
+    """用必应 RSS 搜索结果做轻量联网搜索，返回标题/链接/摘要。
+
+    与 safe_fetch 相同：默认使用 url_guard.check_url 逐跳校验，并把域名解析成
+    公网 IP 后固定连接（Host 头与 TLS SNI 保留原域名），每个重定向跳都重新校验、
+    重新解析并重试多个 IP，防止 DNS rebinding / 本机 hosts 绕过 SSRF 检查。
+    """
     q = (query or "").strip()
     if not q:
         return {"ok": False, "query": "", "engine": "bing-rss", "results": [], "error": "搜索词为空"}
@@ -505,10 +533,14 @@ async def search_web(
     url = "https://www.bing.com/search?" + urlencode(
         {"format": "rss", "q": q[:200], "setlang": "zh-hans", "mkt": "zh-CN"}
     )
+    checker: UrlChecker = url_checker or url_guard.check_url
+    pin_resolver: Optional[IpResolver] = resolver
+    if pin_resolver is None and url_checker is None:
+        pin_resolver = url_guard.resolve_public
     try:
-        url_guard.check_url(url)
+        current = checker(url)
     except UnsafeUrl as exc:
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [], "error": str(exc)}
+        return _search_error(q, str(exc))
     timeout = httpx.Timeout(max(3.0, min(float(timeout_s), 30.0)))
     try:
         async with httpx.AsyncClient(
@@ -518,38 +550,77 @@ async def search_web(
             headers=_HEADERS,
             transport=transport,
         ) as client:
-            current, content = url, b""
-            for _hop in range(MAX_REDIRECTS + 1):
-                async with client.stream("GET", current) as resp:
-                    if resp.status_code in _REDIRECT_CODES:
+            redirects = 0
+            content = b""
+            while True:
+                targets: list[Optional[str]] = [None]
+                url_obj: Optional[httpx.URL] = None
+                if pin_resolver is not None:
+                    try:
+                        url_obj, ips = _pin_targets(current, pin_resolver)
+                    except UnsafeUrl as exc:
+                        return _search_error(q, f"搜索服务地址不能访问：{exc}")
+                    targets = list(ips)
+
+                resp = None
+                last_connect_exc: Optional[Exception] = None
+                req = None
+                for ip in targets:
+                    req_headers = None
+                    req_extensions = None
+                    req_url = current
+                    if ip is not None and url_obj is not None:
+                        req_url = str(url_obj.copy_with(host=ip))
+                        req_headers = {"Host": url_obj.netloc.decode("ascii")}
+                        req_extensions = {"sni_hostname": url_obj.host}
+                    try:
+                        req = client.build_request("GET", req_url, headers=req_headers, extensions=req_extensions)
+                        resp = await client.send(req, stream=True)
+                        break
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                        last_connect_exc = exc
+                        resp = None
+                        continue
+                if resp is None:
+                    if last_connect_exc is not None:
+                        raise last_connect_exc
+                    raise httpx.ConnectError("connect failed", request=req)
+                try:
+                    status = resp.status_code
+                    if status in _REDIRECT_CODES:
                         location = resp.headers.get("location") or ""
                         if not location:
-                            return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                                    "error": "搜索服务重定向缺少 Location"}
-                        current = url_guard.check_url(urljoin(str(resp.url), location.strip()))
+                            return _search_error(q, "搜索服务重定向缺少 Location")
+                        redirects += 1
+                        if redirects > MAX_REDIRECTS:
+                            return _search_error(q, "搜索服务重定向过多")
+                        nxt = urljoin(current, location.strip())
+                        try:
+                            current = checker(nxt)
+                        except UnsafeUrl as exc:
+                            return _search_error(q, f"搜索重定向不能访问：{exc}")
                         continue
-                    if resp.status_code >= 400:
-                        return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                                "error": f"搜索服务返回 HTTP {resp.status_code}"}
+                    if status >= 400:
+                        return _search_error(q, f"搜索服务返回 HTTP {status}")
                     chunks, total = [], 0
                     async for chunk in resp.aiter_bytes():
                         if not chunk:
                             continue
                         if total + len(chunk) > MAX_BYTES:
-                            return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                                    "error": "搜索结果响应过大"}
+                            return _search_error(q, "搜索结果响应过大")
                         chunks.append(chunk)
                         total += len(chunk)
                     content = b"".join(chunks)
                     break
-            else:
-                return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                        "error": "搜索服务重定向过多"}
+                finally:
+                    await resp.aclose()
         root = DefusedET.fromstring(content)
+        if root.tag.rsplit("}", 1)[-1].lower() != "rss":
+            return _search_error(q, "搜索结果解析失败（返回的不是 RSS）")
         out = []
         for item in root.findall("./channel/item"):
             title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
+            link = _clean_result_link(item.findtext("link") or "")
             desc = _html_to_text(item.findtext("description") or "")
             if not title or not link:
                 continue
@@ -560,14 +631,12 @@ async def search_web(
                 break
         return {"ok": True, "query": q, "engine": "bing-rss", "count": len(out), "results": out}
     except httpx.TimeoutException:
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [], "error": "搜索超时"}
+        return _search_error(q, "搜索超时")
     except UnsafeUrl as exc:
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [], "error": f"搜索重定向不能访问：{exc}"}
+        return _search_error(q, f"搜索重定向不能访问：{exc}")
     except DefusedET.ParseError:
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [], "error": "搜索结果解析失败"}
+        return _search_error(q, "搜索结果解析失败")
     except httpx.HTTPError as exc:
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                "error": f"搜索请求失败（{type(exc).__name__}）"}
+        return _search_error(q, f"搜索请求失败（{type(exc).__name__}）")
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "query": q, "engine": "bing-rss", "results": [],
-                "error": f"搜索出错（{type(exc).__name__}: {exc}）"[:200]}
+        return _search_error(q, f"搜索出错（{type(exc).__name__}: {exc}）"[:200])

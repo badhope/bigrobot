@@ -4,6 +4,14 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2026-12-31
 
+### 第 13 轮：搜索请求防 DNS rebinding + OneBot 地址边界
+
+- **webguard 0.0.7 → 0.0.8**：`search_web` 与 `safe_fetch` 共用 DNS 固定连接护栏：默认用 `url_guard.check_url` 逐跳校验，解析出公网 IP 后直接连 IP（保留 `Host` 头与 TLS SNI），连接失败按 IPv4/IPv6 交替重试最多 3 个 IP，每个重定向跳重新校验、重新解析，内网解析/内网跳转在发请求前拦截；非 `<rss>` 根（含可解析的 HTML）按解析失败返回，结果链接只保留合法 `http/https` 绝对地址（过滤 `javascript:`/`data:`/带账号密码链接）。
+- **webguard 搜索测试从 0 补齐到 4 项**（3 个搜索单测 + 1 个插件搜索工具测试）：RSS 解析/摘要截断/危险协议过滤/固定 IP + Host/SNI、重定向逐跳复查与重新固定、内网解析零请求、换 IP 重试、连接失败/超时/畸形 XML/非 RSS/HTTP 503/缺少 Location/重定向循环 4 跳/响应超限/空 query/初始 URL 拒绝；另补插件搜索工具开关、limit 3–8 钳制、异常兜底 JSON 测试。
+- **relations 0.0.10 → 0.0.11**：`_resolve_onebot_http` 对 NapCat 配置补边界校验——IPv6 主机自动加方括号、含 `/ ? # @`/空白的主机项跳过、端口限制 1–65535，非法项自动尝试下一个可用配置；补对应单测。
+- **版本**：persona 0.1.6 / guard 0.0.19 / actions 0.0.13 / emotes 0.0.11 / relations 0.0.11 / webguard 0.0.8 / tools 0.0.4。
+- **验证**：全量 `pytest` **456 passed**（persona 82 / guard 105 / actions 75 / emotes 60 / relations 41 / webguard 85 / tools 8）；7 插件 `ruff` F/E9/B 全过；`lbp build` webguard 0.0.8 与 relations 0.0.11 重新构建成功；本轮未改客户端/前端，无新增截图。
+
 ### 第 12 轮：全仓清理、配置模块化与文档对齐
 
 - **配置解析全部下沉到 `bigrobot_*_core/config.py`**：7 个插件统一提供 `as_bool`/`as_int`（persona/guard/webguard 另含 `as_float` 与 JSON/正则解析），修复布尔被当成数字、`NaN/Inf` 穿透、范围钳制不一致等问题；`main.py` 只负责把解析后的 `*Config` 绑定到属性；每个插件新增「配置解析 + manifest 默认值一致性」测试（+11 项）。

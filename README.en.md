@@ -34,7 +34,7 @@ The screenshots below come from the generic placeholder template in `frontend-th
 | Member impressions | `bigrobot-relations/` | Name / nickname / note memory, similar-note merge and keyword recall (`/印象 搜`, `recall_memory`), recent group context, on-demand history fetch (`onebot_config_dir`) |
 | Action risk control | `bigrobot-actions/` | Action risk tiers, approvals (`/actions show` detail view), hash-chained audit log with offline export verifier, optional group card sync |
 | Daily tools | `bigrobot-tools/` | Time, weather, calculator, unit conversion |
-| Safe fetching | `bigrobot-webguard/` | SSRF-guarded fetching (public-IP pinned connections against DNS rebinding), Markdown-structured web / text / PDF / Word extraction and search |
+| Safe fetching | `bigrobot-webguard/` | SSRF-guarded fetching and search (public-IP pinned connections against DNS rebinding), Markdown-structured web / text / PDF / Word extraction |
 | Console theme template | `frontend-theme/` | Reusable Signal Desk console visual system (light/dark tokens + static demo page), no real brand or data |
 
 See each plugin's `README.md` for configuration details. All 7 plugins keep config parsing in `bigrobot_*_core/config.py`, with unit tests asserting parity against `manifest.yaml` defaults.
@@ -103,13 +103,14 @@ README.en.md           English README
 
 Latest local verification (2026-12-31):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 451 tests pass (persona 82 / guard 105 / actions 75 / emotes 60 / relations 40 / webguard 81 / tools 8); `lbp build` succeeds for all 7 `.lbpkg` packages.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 456 tests pass (persona 82 / guard 105 / actions 75 / emotes 60 / relations 41 / webguard 85 / tools 8); `lbp build` succeeds for all 7 `.lbpkg` packages.
 - Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×820 setup page without overflow).
 - Desktop client: `node --test clients/desktop/test/lib.test.cjs` 10 tests pass; `node --check main.cjs / lib.cjs` passes.
 - Android: `ShellUtilsTest` 31 JVM assertions (Android code unchanged in this round; not re-run here because javac/ECJ is unavailable).
 
 ## Changelog
 
+- **2026-12-31**: webguard `search_web` now uses DNS-pinned connections (Host/SNI preserved, multi-IP retry, per-hop re-resolution, non-RSS and unsafe-scheme filtering) with 4 new search tests; relations OneBot HTTP resolution brackets IPv6 hosts and skips malformed hosts / out-of-range ports (tests 451 → **456 passed**).
 - **2026-12-31**: Repo-wide cleanup and config modularization: all 7 plugins gained `core/config.py` (type-tolerant coercion, NaN/bool guards, range clamping, host-independent config parsing); fixed drifted manifest defaults in `emotes` and `webguard`; relations removed the legacy system-injection path, hidden config keys and hard-coded NapCat directory, adding `onebot_config_dir`; cleaned deployment-specific emote prompts/synonyms and dead code in guard/persona/actions/relations; aligned every plugin README with current commands and defaults (tests 440 → **451 passed**).
 - **2026-12-30**: actions added `/actions show <ID>` approval detail and `scripts/verify_audit_export.py` offline verifier (tests 436 → 440 passed).
 - **2026-12-30**: Completed the 10-station study and hardening pass: persona multi-round quality-gate rewrite (`gate_max_rounds`), guard normalization/hidden-text/context-bloat/PII guards and per-group serialized pacing, relations similar-note merge and keyword recall (`/印象 搜`, `recall_memory`), actions approver checks/bulk deny/audit-chain verification and Merkle proofs, emotes cooldown dilation, webguard DNS-pinned connections and Markdown-structured HTML/DOCX extraction, plugin background-task cleanup on installation revoke, desktop launch-at-login and `Ctrl+W` hide/close; plugin tests grew from 374 to 436 passed, all 7 `lbp build` packages succeed.

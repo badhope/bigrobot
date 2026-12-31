@@ -198,3 +198,48 @@ def test_config_module_and_manifest_defaults_match():
         "timeout_s": base.timeout_s,
         "markdown_output": base.markdown_output,
     }
+
+
+def test_search_tool_and_plugin_switch(monkeypatch):
+    from components.tools.search import WebSearch
+
+    captured = {}
+
+    async def fake_search_web(query, **kw):
+        captured.clear()
+        captured.update(query=query, **kw)
+        if "boom" in query:
+            raise RuntimeError("kaboom")
+        return {"ok": True, "query": query, "engine": "bing-rss", "count": 0, "results": []}
+
+    monkeypatch.setattr(webguard_main, "search_web", fake_search_web)
+
+    disabled = _make({"search_enabled": False})
+    r0 = json.loads(asyncio.run(disabled.run_search("测试")))
+    assert r0["ok"] is False and "关闭" in r0["error"]
+    assert captured == {}
+
+    plugin = _make({"search_enabled": True, "search_results": 4, "timeout_s": 12})
+    tool = WebSearch()
+    tool.plugin = plugin
+
+    # 缺少 query 与非 dict 参数
+    r1 = json.loads(asyncio.run(tool.call({}, SimpleNamespace(), "q")))
+    assert r1["ok"] is False and "缺少 query 参数" in r1["error"]
+    r2 = json.loads(asyncio.run(tool.call("not-a-dict", SimpleNamespace(), "q")))
+    assert r2["ok"] is False and "缺少 query 参数" in r2["error"]
+
+    # 默认条数取插件配置，limit 钳制在 3~8，query 去空白
+    r3 = json.loads(asyncio.run(tool.call({"query": "  测试  "}, SimpleNamespace(), "q")))
+    assert r3["ok"] is True
+    assert captured == {"query": "测试", "limit": 4, "timeout_s": 12.0}
+    asyncio.run(tool.call({"query": "a", "limit": 99}, SimpleNamespace(), "q"))
+    assert captured["limit"] == 8
+    asyncio.run(tool.call({"query": "a", "limit": 1}, SimpleNamespace(), "q"))
+    assert captured["limit"] == 3
+    asyncio.run(tool.call({"query": "a", "limit": "bad"}, SimpleNamespace(), "q"))
+    assert captured["limit"] == 4
+
+    # 插件入口异常由工具层兜底成 JSON
+    r4 = json.loads(asyncio.run(tool.call({"query": "boom"}, SimpleNamespace(), "q")))
+    assert r4["ok"] is False and "RuntimeError" in r4["error"] and "kaboom" in r4["error"]

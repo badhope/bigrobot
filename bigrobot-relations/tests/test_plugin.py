@@ -238,3 +238,34 @@ def test_resolve_onebot_http_from_config_dir_and_missing(plugin, tmp_path):
     }), encoding="utf-8")
     plugin.onebot_config_dir = str(tmp_path)
     assert plugin._resolve_onebot_http() == ("http://127.0.0.1:3100", "t0")
+
+
+def test_resolve_onebot_http_brackets_ipv6_and_skips_bad_entries(plugin, tmp_path):
+    import pytest
+
+    cfg = tmp_path / "onebot11_1000001.json"
+    cfg.write_text(json.dumps({
+        "network": {"httpServers": [
+            {"enable": False, "host": "127.0.0.1", "port": 3000},
+            {"enable": True, "host": "0.0.0.0/evil?x", "port": 3001},
+            {"enable": True, "host": "127.0.0.1", "port": 70000},
+            {"enable": True, "host": "127.0.0.1", "port": 0},
+            {"enable": True, "host": "::1", "port": "3200", "token": "t6"},
+        ]}
+    }), encoding="utf-8")
+    plugin.onebot_config_dir = str(tmp_path)
+    assert plugin._resolve_onebot_http() == ("http://[::1]:3200", "t6")
+
+    cfg.write_text(json.dumps({
+        "network": {"httpServers": [{"enable": True, "host": "[::1]", "port": 3300}]}
+    }), encoding="utf-8")
+    assert plugin._resolve_onebot_http() == ("http://[::1]:3300", "")
+
+    cfg.write_text(json.dumps({
+        "network": {"httpServers": [{"enable": True, "host": "[::]", "port": 3400}]}
+    }), encoding="utf-8")
+    assert plugin._resolve_onebot_http() == ("http://127.0.0.1:3400", "")
+
+    cfg.write_text(json.dumps({"network": {"httpServers": [{"enable": True, "port": 99999}]}}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="找不到"):
+        plugin._resolve_onebot_http()

@@ -1,7 +1,7 @@
 # BigRobot Relations · 群友印象
 
 给机器人补一层「认得人」的轻记忆：知道现在说话的是谁、叫什么、外号是什么、以前自己说过什么长期偏好。
-插件版本 `0.0.10`（配置解析独立在 `bigrobot_relations_core/config.py`）。
+插件版本 `0.0.11`（配置解析独立在 `bigrobot_relations_core/config.py`）。
 
 ## 为什么需要它
 
@@ -97,12 +97,12 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 
 ```bash
 cd bigrobot-relations
-python3 -m pytest tests -q   # 40 passed
+python3 -m pytest tests -q   # 41 passed
 ruff check --select F,E9,B .
 lbp build
 ```
 
-测试覆盖：存储序列化、昵称/外号/备注、隐私与注入过滤、容量上限、群聊/私聊上下文、去重合并与关键词召回、模型工具落库与拒绝、持久化重载、OneBot HTTP 配置发现与缺失提示、配置默认值一致性。
+测试覆盖：存储序列化、昵称/外号/备注、隐私与注入过滤、容量上限、群聊/私聊上下文、去重合并与关键词召回、模型工具落库与拒绝、持久化重载、OneBot HTTP 配置发现与缺失提示（通配监听归一到 127.0.0.1、IPv6 地址自动加方括号、非法主机字符/越界端口跳过）、配置默认值一致性。
 
 目录结构：
 
@@ -124,6 +124,7 @@ bigrobot-relations/
 
 ## 更新记录
 
+- **0.0.11**：OneBot HTTP 配置解析补边界校验：IPv6 主机自动加 `[]`，越界端口（`<=0` 或 `>65535`）和含 `/ ? # @`/空白的主机项直接跳过并尝试下一个可用配置（测试 41 passed）。
 - **0.0.10**：配置解析抽取到 `bigrobot_relations_core/config.py`；移除已不用的旧 system 注入入口；新增配置项 `onebot_config_dir` 替代隐藏配置/硬编码默认目录（环境变量仍兼容）；清理未用 store 辅助方法（测试 40 passed）。
 - 0.0.9：实现 `on_installation_revoked`，插件停用/卸载/升级时取消尚未触发的延迟落盘任务。
 - 0.0.8：印象近似合并、`/印象 搜` 与 `recall_memory` 关键词召回。
