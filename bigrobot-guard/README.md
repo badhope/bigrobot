@@ -6,14 +6,14 @@
 2. **拟人发送节流** —— 打字延迟 + 群聊随机最小间隔 + 每小时上限，别秒回、别刷屏。
 3. **注入 / 泄露护栏** —— 输入拦越狱提示词（含引用原文、Unicode 绕过、上下文膨胀），输出拦 system prompt / API Key 泄露并给手机号/身份证/邮箱/银行卡做 PII 脱敏。
 
-版本 `0.0.21`（配置解析独立在 `bigrobot_guard_core/config.py`），要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
+版本 `0.0.22`（配置解析独立在 `bigrobot_guard_core/config.py`），要求 LangBot ≥ 4.12.0，无第三方依赖（只用标准库 + LangBot 插件 SDK）。
 唯一申请的权限是 `storage.plugin`，用来把静默表存进插件存储、重启后继续生效。
 
 ---
 
 ## 安装
 
-**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.21.lbpkg`。
+**方式 A（推荐）**：LangBot WebUI → 插件 → 安装 → 上传 `dist/badhope-bigrobot-guard-0.0.22.lbpkg`。
 
 **方式 B**：把整个 `bigrobot-guard/` 目录放进 LangBot 的 `plugins/` 下，重启容器，在 WebUI 里启用。
 
@@ -145,7 +145,7 @@
 cd bigrobot-guard && python3 -m pytest tests -q
 
 # 打包
-lbp build   # → dist/badhope-bigrobot-guard-0.0.21.lbpkg
+lbp build   # → dist/badhope-bigrobot-guard-0.0.22.lbpkg
 ```
 
 目录结构：
@@ -187,6 +187,7 @@ MIT License · 移植自 [badhope/bigrobot](https://github.com/badhope/bigrobot)
 
 ## 生命周期
 
+- 0.0.22：各护栏拦截统计（injection/loop command/bot/busy/flood/timeout_fallback）改动后立即持久化，重启后不丢账；加载统计拒绝 bool/负数；`LoopGuard` 修复满容量时重复检查已有会话误淘汰、出站记录三张表随 `MAX_TRACKED_CHATS` 封顶、`mute()` 清洗 NUL/NaN/非法 until 且 0 不再变默认时长、导入裁剪后正确保留 dirty 标记、静默/历史表导入上限 1000/2000；`GroupThrottle` 清理空会话键并给 `_sent` 加 2000 键上限；filter leak 标记改局部变量不再污染事件对象；新增 9 项加固单测，测试 106 → 115 passed。
 - 0.0.21：`on_installation_revoked` 复用 `reset_busy()` 清理忙碌态，删除未用的 `GroupThrottle.sent_last_hour()` 死方法；测试 106 passed。
 - 0.0.20：`LoopGuard` 导入/读取静默表与触发历史时清洗畸形键、非有限数值和字段类型，未闭合冒号键/非法 JSON 根不再让 `/guard` 或插件初始化崩溃（测试 106 passed）。
 - 0.0.19：配置解析/钳制抽取到 `bigrobot_guard_core/config.py`（`GuardConfig`），统一默认值与 manifest 一致性测试，清理 README 中的旧配置与过期 backlog（测试 105 passed）。

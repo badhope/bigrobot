@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 import ssl
 import time
@@ -69,6 +70,28 @@ def _clamp_chars(value) -> int:
     except (TypeError, ValueError):
         return DEFAULT_CHARS
     return max(MIN_CHARS, min(MAX_CHARS, n))
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _clamp_float(value, default: float, lo: float, hi: float) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not math.isfinite(n):
+        return default
+    return max(lo, min(hi, n))
 
 
 from .extractors import (
@@ -235,11 +258,13 @@ async def safe_fetch(
         current = checker(url)
     except UnsafeUrl as exc:
         return _fail(str(url or ""), f"这个链接不能打开：{exc}")
+    except Exception as exc:  # noqa: BLE001 —— 参数/校验器异常也返回失败 dict
+        return _fail(str(url or ""), f"这个链接不能打开（{type(exc).__name__}）")
 
     limit_chars = _clamp_chars(max_chars)
-    limit_bytes = max(1024, min(int(max_bytes), 20_000_000))
-    hops_allowed = max(0, min(int(max_redirects), 10))
-    timeout = httpx.Timeout(max(1.0, min(float(timeout_s), 60.0)))
+    limit_bytes = _clamp_int(max_bytes, MAX_BYTES, 1024, 20_000_000)
+    hops_allowed = _clamp_int(max_redirects, MAX_REDIRECTS, 0, 10)
+    timeout = httpx.Timeout(_clamp_float(timeout_s, 15.0, 1.0, 60.0))
     redirects = 0
 
     try:
@@ -454,13 +479,10 @@ async def search_web(
     公网 IP 后固定连接（Host 头与 TLS SNI 保留原域名），每个重定向跳都重新校验、
     重新解析并重试多个 IP，防止 DNS rebinding / 本机 hosts 绕过 SSRF 检查。
     """
-    q = (query or "").strip()
+    q = str(query or "").strip()
     if not q:
         return {"ok": False, "query": "", "engine": "bing-rss", "results": [], "error": "搜索词为空"}
-    try:
-        n = max(3, min(8, int(limit)))
-    except (TypeError, ValueError):
-        n = 5
+    n = _clamp_int(limit, 5, 3, 8)
     url = "https://www.bing.com/search?" + urlencode(
         {"format": "rss", "q": q[:200], "setlang": "zh-hans", "mkt": "zh-CN"}
     )
@@ -472,7 +494,9 @@ async def search_web(
         current = checker(url)
     except UnsafeUrl as exc:
         return _search_error(q, str(exc))
-    timeout = httpx.Timeout(max(3.0, min(float(timeout_s), 30.0)))
+    except Exception as exc:  # noqa: BLE001
+        return _search_error(q, f"搜索服务地址不能访问（{type(exc).__name__}）")
+    timeout = httpx.Timeout(_clamp_float(timeout_s, 15.0, 3.0, 30.0))
     try:
         async with httpx.AsyncClient(
             timeout=timeout,

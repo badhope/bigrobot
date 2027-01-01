@@ -15,12 +15,19 @@ def _normalize_group(raw) -> dict:
     if not isinstance(raw, dict):
         return {"mode": "all", "ids": []}
     mode = "allow" if str(raw.get("mode") or "").strip().lower() == "allow" else "all"
+    raw_ids = raw.get("ids")
+    if not isinstance(raw_ids, (list, tuple, set)):
+        raw_ids = []
     ids: list[str] = []
-    for item in raw.get("ids") or []:
+    for item in raw_ids:
+        if isinstance(item, bool) or isinstance(item, (dict, list, tuple, set)):
+            continue
         sid = str(item or "").strip()
         if sid and sid not in ids:
             ids.append(sid[:80])
-    return {"mode": mode, "ids": ids[:200]}
+        if len(ids) >= 200:
+            break
+    return {"mode": mode, "ids": ids}
 
 
 def normalize_items(raw) -> dict:

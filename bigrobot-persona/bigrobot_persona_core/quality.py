@@ -591,13 +591,19 @@ async def judge(text: str, query: str, persona: str = "", *, llm: LLMFn | None =
         return {"ok": False, "error": "bad json", "raw": raw[:120]}
     try:
         data = json.loads(m.group(0))
-    except ValueError:
+    except (ValueError, TypeError):
+        return {"ok": False, "error": "bad json", "raw": raw[:120]}
+    if not isinstance(data, dict):
         return {"ok": False, "error": "bad json", "raw": raw[:120]}
     scores = {}
     for k in ("A", "B", "C", "D"):
+        val = data.get(k)
+        if isinstance(val, bool):
+            scores[k] = 3
+            continue
         try:
-            scores[k] = max(1, min(5, int(data.get(k))))
-        except (TypeError, ValueError):
+            scores[k] = max(1, min(5, int(val)))
+        except (TypeError, ValueError, OverflowError):
             scores[k] = 3
     return {"ok": True, **scores, "worst": str(data.get("worst") or "")[:10],
             "reason": str(data.get("reason") or "")[:40]}

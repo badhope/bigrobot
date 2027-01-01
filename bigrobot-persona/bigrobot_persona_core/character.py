@@ -272,11 +272,14 @@ def load_card(path: Path) -> CharacterCard:
     raw_slots = data.get("slots")
     slots = {
         str(k): str(v) for k, v in raw_slots.items()
-        if isinstance(v, (str, int, float)) and not isinstance(v, bool)
+        if isinstance(v, (str, int, float))
+        and not isinstance(v, bool)
+        and not (isinstance(v, float) and not math.isfinite(v))
     } if isinstance(raw_slots, dict) else {}
     raw_edges = data.get("edge_levels")
     edge_levels = {
-        str(k): str(v) for k, v in raw_edges.items() if str(k) in {"0", "1", "2", "3"}
+        str(k): v.strip() for k, v in raw_edges.items()
+        if str(k) in {"0", "1", "2", "3"} and isinstance(v, str) and v.strip()
     } if isinstance(raw_edges, dict) else {}
     return CharacterCard(
         id=str(data.get("id") or path.stem),

@@ -2,6 +2,20 @@
 
 BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，旧项目、旧截图、旧构建包与旧分支不保留。
 
+## 2027-01-01
+
+### 第 19 轮：深度检查与全面加固（插件状态/审批/安全链路 + 客户端 IPC/下载/Cookie）
+
+- **actions 0.0.16 → 0.0.17**：脱敏与去 NUL 的字典键统一 `str(k)`，非字符串键不再让审计 canonical JSON 抛 `TypeError`；`import_state` 改为白名单重建审批单并清洗全部字段（字符串截断、`dropped` 最多 50 项、`risk` 只收 0/1/2、`expires_at` 拒绝 bool/非有限/负数、`params` 经 `to_jsonable`+去 NUL），异常 `created_at` 不再让 `pending()` 排序崩溃；`approve()` 外层捕获 `_execute` 异常并落 `action.failed` 审计、置 `failed`、落盘，不再把审批卡死在 `executing`；`is_approver_principal` 拒绝携带 origin 的 `admin@qq:123` 等伪造身份；群名片同步对超长/Unicode 数字 ID 保留字符串，不再 `int()` 崩溃。新增 6 项测试，77 → **83 passed**。
+- **guard 0.0.21 → 0.0.22**：各护栏命中统计（injection/command_blocked/bot_blocked/busy_dropped/flood_dropped/timeout_fallback）自增后立即 `persist()`，重启后统计不丢；`load_state` 拒绝 bool/负数；`LoopGuard` 修复满容量时重复检查已有会话误淘汰、`record_outgoing` 三张表随 `MAX_TRACKED_CHATS=500` 封顶、`mute()` 清洗 NUL/NaN/非法 `until`（`until=0` 不再变默认时长）、`import_state` 裁剪后保留 dirty 标记、导入静默/历史表上限 1000/2000；`GroupThrottle` 清理已过期空会话键并给 `_sent` 加 2000 键上限；filter leak 标记改局部变量不再污染事件对象。新增 9 项测试，106 → **115 passed**。
+- **persona 0.1.8 → 0.1.9**：`load_state` 的 `chat_overrides` 限 500 项、键长 ≤200，recent 先取最后 20 再清洗并安全处理超大整数时间戳，统计拒绝 bool/负数；图片收集拒绝空 payload、空 `base64://` 与非 base64 data URL；`quality.judge` 拒绝非对象 JSON、bool/Infinity 分数记 3；`persona_caps._normalize_group` 非列表/标量 ids 清洗并封顶 200；槽位覆盖拒绝 bool/NaN 并截断键 64/值 200；角色卡 slots 过滤 bool/NaN、`edge_levels` 只收非空字符串。新增 6 项测试，89 → **95 passed**。
+- **relations 0.0.13 → 0.0.14**：成员/群/最后发言人/最近群聊持久化加载按白名单重建并截断（成员 2000、群 500、最后发言人 300、最近群聊 80、每条最近消息 30，备注/外号限额）；`_ensure_member` 与 `remember_member` 统一 2000 成员淘汰，`_ensure_group` 群数封顶；`record_recent_message` 超限修复 off-by-one（不再一次删两个群）；`forget_member` 仅当 `last_speaker` 确实指向被删用户时才清除；OneBot 主机校验拒绝反斜杠/控制字符/%/坏括号并支持合法 IPv6，请求改用空 `ProxyHandler` + 禁止重定向 opener，防止 Bearer token 被环境代理或 302 带出。新增 30 项（含本地 HTTP 重定向/代理/正常解析）测试，43 → **73 passed**。
+- **emotes 0.0.13 → 0.0.14**：新增 `_safe_image_data`：URL 拒绝方括号/引号/反斜杠/尖括号/空白/控制字符，`base64://` 非空且匹配 base64 字符（支持 `data:image/...;base64,` 前缀），本地路径拒绝控制字符/引号/尖括号/方括号，非 base64 `data:` URI 拒绝；`add()`、`__init__`/load 与 `to_cq_image()` 全链路阻断 CQ 码注入；tags 键值截断、`load_state` 统计清洗。新增 3 项测试，61 → **64 passed**。
+- **webguard 0.0.11 → 0.0.12**：`safe_fetch` / `search_web` 新增 `_clamp_int`/`_clamp_float` 钳制非法 `max_bytes`/`max_redirects`/`timeout_s`/`limit`，不再抛异常或产生 NaN 超时；初始校验器抛任意异常转失败 dict；搜索词强制字符串、limit 3-8 / timeout 3-30 秒。新增 3 项测试，93 → **96 passed**。
+- **桌面客户端与 Android（1.2.4/124 → 1.2.5/125）**：桌面 `main.cjs` 所有 IPC 通道校验 `event.sender === mainWindow.webContents` 且顶层页面为本地 `setup.html`（`isSetupSender`），远程控制台页面无法再通过预加载桥读取配置/改服务器/开关窗口；`runHealthCheck` 用 `try/finally` 确保 `healthBusy` 复位并把 `probeServer` 异常转成失败结果；新增 1 项 IPC 契约测试，桌面 16 → **18 passed**。Android 下载仅对同源 URL 附带 Cookie（新增 `ShellUtils.shouldSendCookies`，5 项断言），健康探测 `setInstanceFollowRedirects(false)` 与桌面一致，清除会话在 Cookie 回调中清缓存/存储后重新加载控制台；`ShellUtilsTest` 66 → **71 checks**。
+- **验证**：7 插件 `pytest` **543 passed**（83+115+95+73+64+96+17），`ruff F/E9/B`、`lbp build` 全过；桌面 `node --test` **18 passed**；Android `ShellUtilsTest` **71 checks**（ECJ）；重新无头截图并查看桌面设置页 v1.2.5（亮/暗主题重跑），`docs/screenshots/client-setup.png` 同步。
+- **遗留边界**：当前环境无 Android SDK，`MainActivity` 未经 Android 工具链完整编译、APK 未产出；`electron-smoke.cjs` 仍需 Playwright + 打包产物未运行。
+
 ## 2026-12-31
 
 ### 第 18 轮：全量扫描与手写实现替换（严格 JSON / 内置 fetch / charset-normalizer / ssl 默认 CA）

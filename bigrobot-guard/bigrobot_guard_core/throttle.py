@@ -15,6 +15,7 @@ DEFAULT_TYPING_CPS = 14.0   # 拟打字速度：每秒约 14 字
 DEFAULT_DELAY_CAP = 22.0    # 单条延迟上限（秒）
 DEFAULT_GROUP_MIN_GAP = 10.0
 DEFAULT_GROUP_HOURLY_CAP = 18
+MAX_THROTTLE_CHATS = 2000
 
 
 def send_delay(
@@ -30,7 +31,7 @@ def send_delay(
     jitter = rng() * 1.6
     if is_group:
         base += rng() * 3.0
-    return round(min(float(delay_cap), base + jitter), 2)
+    return round(max(0.0, min(float(delay_cap), base + jitter)), 2)
 
 
 class GroupThrottle:
@@ -52,8 +53,14 @@ class GroupThrottle:
     def wait_seconds(self, chat_id: str) -> float:
         """距上次发送还需等多久（秒）；-1 表示本小时已达上限，应静默放弃。"""
         now = self._now()
-        stamps = [t for t in self._sent.get(chat_id, []) if now - t < 3600]
-        self._sent[chat_id] = stamps
+        stored = self._sent.get(chat_id)
+        if not stored:
+            return 0.0
+        stamps = [t for t in stored if now - t < 3600]
+        if stamps:
+            self._sent[chat_id] = stamps
+        else:
+            self._sent.pop(chat_id, None)
         if self.cap and len(stamps) >= self.cap:
             return -1.0
         if not stamps:
@@ -64,7 +71,17 @@ class GroupThrottle:
         return max(0.0, need - elapsed)
 
     def record(self, chat_id: str) -> None:
-        self._sent.setdefault(chat_id, []).append(self._now())
+        now = self._now()
+        if chat_id not in self._sent:
+            while len(self._sent) >= MAX_THROTTLE_CHATS:
+                oldest = min(
+                    self._sent,
+                    key=lambda key: max(self._sent[key]) if self._sent[key] else 0.0,
+                )
+                self._sent.pop(oldest, None)
+            self._sent[chat_id] = [now]
+        else:
+            self._sent[chat_id].append(now)
 
     def reset(self) -> None:
         self._sent.clear()

@@ -548,6 +548,8 @@ public class MainActivity extends Activity {
                     conn = (HttpURLConnection) u.openConnection();
                     conn.setConnectTimeout(5000);
                     conn.setReadTimeout(5000);
+                    // 与桌面端探测一致：不自动跟随重定向，3xx 只按可访问状态提示。
+                    conn.setInstanceFollowRedirects(false);
                     conn.setRequestMethod("GET");
                     conn.setRequestProperty("Accept", "application/json,text/plain,*/*");
                     int code = conn.getResponseCode();
@@ -760,13 +762,28 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         pendingBridgeToken = "";
-                        CookieManager.getInstance().removeAllCookies(null);
-                        CookieManager.getInstance().flush();
-                        WebStorage.getInstance().deleteAllData();
-                        if (webView != null) {
-                            webView.clearCache(true);
-                            webView.clearFormData();
-                        }
+                        final WebView target = webView;
+                        CookieManager.getInstance().removeAllCookies(new ValueCallback<Boolean>() {
+                            @Override
+                            public void onReceiveValue(Boolean value) {
+                                CookieManager.getInstance().flush();
+                                mainHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        WebStorage.getInstance().deleteAllData();
+                                        WebView current = webView;
+                                        if (current != null) {
+                                            current.clearCache(true);
+                                            current.clearFormData();
+                                        }
+                                        if (target != null && target == current && current != null && !serverUrl.isEmpty()) {
+                                            loadConsole();
+                                        }
+                                    }
+                                });
+                            }
+                        });
                         Toast.makeText(MainActivity.this, R.string.clear_session_done, Toast.LENGTH_SHORT).show();
                     }
                 })
@@ -826,8 +843,10 @@ public class MainActivity extends Activity {
                 return;
             }
             DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
-            String cookie = CookieManager.getInstance().getCookie(url);
-            if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
+            if (ShellUtils.shouldSendCookies(url, serverUrl)) {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
+            }
             if (userAgent != null && !userAgent.isEmpty()) request.addRequestHeader("User-Agent", userAgent);
             request.setTitle(filename);
             request.setDescription(getString(R.string.app_name));

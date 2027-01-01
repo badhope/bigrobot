@@ -103,7 +103,12 @@ class Decision:
 
 
 def _is_trusted_human(principal: Principal | None) -> bool:
-    return principal is not None and principal.kind in (PRINCIPAL_ADMIN, PRINCIPAL_SCHEDULE)
+    # 可信人类主体系不能再携带 origin（如 "admin@qq:123" 不能借 admin kind 冒充管理员）。
+    return (
+        principal is not None
+        and principal.origin is None
+        and principal.kind in (PRINCIPAL_ADMIN, PRINCIPAL_SCHEDULE)
+    )
 
 
 def is_approver_principal(raw: str) -> bool:

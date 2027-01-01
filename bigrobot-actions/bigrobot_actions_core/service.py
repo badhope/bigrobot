@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from .audit import AuditChain, canonical_payload
 from .authz import Policy, Principal, decide, is_approver_principal
-from .redact import mask_text, mask_value, summarize_for_approval, to_jsonable
+from .redact import mask_text, mask_value, strip_null_bytes, summarize_for_approval, to_jsonable
 from .registry import (
     REGISTRY,
     RISK_LABEL,
@@ -35,6 +35,12 @@ SaveCallback = Callable[[], Awaitable[None]]
 
 def params_digest(params: dict) -> str:
     return hashlib.sha256(canonical_payload(params).encode("utf-8")).hexdigest()
+
+
+def _clean_text(value: Any, limit: int) -> str:
+    if value is None:
+        return ""
+    return str(value).replace("\x00", "")[:limit]
 
 
 class ActionService:
@@ -158,15 +164,28 @@ class ActionService:
         })
         await self._persist()
 
-        result = await self._execute(
-            spec,
-            dict(ap.get("params") or {}),
-            list(ap.get("dropped") or []),
-            decided_by,
-            ap.get("bot_uuid") or context_bot_uuid,
-            ts,
-            approval_id=ap["id"],
-        )
+        try:
+            result = await self._execute(
+                spec,
+                dict(ap.get("params") or {}),
+                list(ap.get("dropped") or []),
+                decided_by,
+                ap.get("bot_uuid") or context_bot_uuid,
+                ts,
+                approval_id=ap["id"],
+            )
+        except Exception as exc:  # noqa: BLE001 —— 防止异常把审批单卡在 executing
+            err = f"执行异常：{type(exc).__name__}: {exc}"[:300]
+            ap["status"] = "failed"
+            ap["error"] = err
+            try:
+                self.audit.append(self._iso(), decided_by, "action.failed", {
+                    "approval_id": ap["id"], "action": ap.get("action", ""), "error": err,
+                })
+            except Exception:
+                pass
+            await self._persist()
+            return {"status": "failed", "approval_id": ap["id"], "action": ap.get("action", ""), "error": err}
         if result.get("status") == "executed":
             ap["status"] = "executed"
             ap["result"] = result.get("result")
@@ -438,32 +457,57 @@ class ActionService:
             for key, raw in approvals.items():
                 if not isinstance(raw, dict):
                     continue
-                ap_id = str(raw.get("id") or key or "").strip()
-                action = str(raw.get("action") or "").strip()
+                ap_id = _clean_text(raw.get("id") or key, 64).strip()
+                action = _clean_text(raw.get("action"), 64).strip()
                 if not ap_id or not action:
                     continue
-                ap = dict(raw)
-                ap["id"] = ap_id
-                ap["action"] = action
-                status = str(ap.get("status") or "pending").strip()
+                status = _clean_text(raw.get("status") or "pending", 20).strip()
+                error = _clean_text(raw.get("error"), 300)
                 if status not in ("pending", "executing", "executed", "failed", "denied", "expired"):
                     status = "failed"
-                    if not ap.get("error"):
-                        ap["error"] = "导入的审批状态非法，已标记为失败"
-                ap["status"] = status
-                params = ap.get("params")
-                ap["params"] = dict(params) if isinstance(params, dict) else {}
-                dropped = ap.get("dropped")
-                ap["dropped"] = list(dropped) if isinstance(dropped, list) else []
-                risk = ap.get("risk")
-                if isinstance(risk, bool) or risk not in (0, 1, 2):
-                    ap["risk"] = 2
-                try:
-                    expires_at = float(ap.get("expires_at") or 0)
-                except (TypeError, ValueError, OverflowError):
+                    if not error:
+                        error = "导入的审批状态非法，已标记为失败"
+                params_raw = raw.get("params")
+                params = to_jsonable(params_raw) if isinstance(params_raw, dict) else {}
+                if not isinstance(params, dict):
+                    params = {}
+                params = strip_null_bytes(params)
+                dropped_raw = raw.get("dropped")
+                dropped = [
+                    _clean_text(item, 120) for item in dropped_raw[:50]
+                ] if isinstance(dropped_raw, list) else []
+                risk = raw.get("risk")
+                if isinstance(risk, bool) or not isinstance(risk, int) or risk not in (0, 1, 2):
+                    risk = 2
+                exp_raw = raw.get("expires_at")
+                if isinstance(exp_raw, bool):
                     expires_at = 0.0
-                ap["expires_at"] = expires_at if math.isfinite(expires_at) else 0.0
-                cleaned[ap_id] = ap
+                else:
+                    try:
+                        expires_at = float(exp_raw if exp_raw is not None else 0)
+                    except (TypeError, ValueError, OverflowError):
+                        expires_at = 0.0
+                expires_at = max(0.0, expires_at) if math.isfinite(expires_at) else 0.0
+                cleaned[ap_id] = {
+                    "id": ap_id,
+                    "action": action,
+                    "risk": risk,
+                    "summary": _clean_text(raw.get("summary"), 500),
+                    "params": params,
+                    "params_digest": _clean_text(raw.get("params_digest"), 128),
+                    "dropped": dropped,
+                    "principal": _clean_text(raw.get("principal"), 200),
+                    "bot_uuid": _clean_text(raw.get("bot_uuid"), 120),
+                    "status": status,
+                    "created_at": _clean_text(raw.get("created_at"), 64),
+                    "expires_at": expires_at,
+                    "decided_by": _clean_text(raw.get("decided_by"), 200),
+                    "decided_at": _clean_text(raw.get("decided_at"), 64),
+                    "decision_reason": _clean_text(raw.get("decision_reason"), 300),
+                    "reason": _clean_text(raw.get("reason"), 200),
+                    "result": to_jsonable(raw.get("result")),
+                    "error": error,
+                }
             self.approvals = cleaned
             self._prune_approvals()
         self.audit = AuditChain.from_state(data.get("audit"), max_entries=self.audit.max_entries)

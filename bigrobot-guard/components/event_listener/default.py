@@ -168,6 +168,7 @@ class DefaultEventListener(EventListener):
                 plugin.stats["command_blocked"] = plugin.stats.get("command_blocked", 0) + 1
                 event_context.prevent_default()
                 event_context.prevent_postorder()
+                await plugin.persist()
                 logger.info(
                     "bigrobot-guard: blocked unmentioned group slash command from %s in %s",
                     sender_id,
@@ -185,6 +186,7 @@ class DefaultEventListener(EventListener):
             plugin.stats["bot_blocked"] = plugin.stats.get("bot_blocked", 0) + 1
             event_context.prevent_default()
             event_context.prevent_postorder()
+            await plugin.persist()
             logger.info(
                 "bigrobot-guard: entry guard dropped bot message from %s in %s",
                 sender_id,
@@ -242,6 +244,7 @@ class DefaultEventListener(EventListener):
                 plugin.note_pending_mention(True, chat_id, name or sender_id)
                 event_context.prevent_default()
                 event_context.prevent_postorder()
+                await plugin.persist()
                 logger.info(
                     "bigrobot-guard: busy guard dropped trigger from %s in %s (reply in flight)",
                     sender_id,
@@ -253,6 +256,7 @@ class DefaultEventListener(EventListener):
                 plugin.stats["flood_dropped"] = plugin.stats.get("flood_dropped", 0) + 1
                 event_context.prevent_default()
                 event_context.prevent_postorder()
+                await plugin.persist()
                 logger.info(
                     "bigrobot-guard: flood guard dropped trigger from %s in %s (%s per %ss)",
                     sender_id,
@@ -325,6 +329,7 @@ class DefaultEventListener(EventListener):
             return
 
         plugin.stats[stat] = plugin.stats.get(stat, 0) + 1
+        await plugin.persist()
         await event_context.reply(
             platform_message.MessageChain(
                 [platform_message.Plain(text=reply)]
@@ -399,6 +404,7 @@ class DefaultEventListener(EventListener):
 
         # 3.1 输出侧：拦住 system prompt / 密钥泄露 / 上游英文风控报错，整条替换成安全话术
         output_blocked = False
+        filter_leak_replaced = False
         if plugin.output_guard_enabled and text:
             hit = detect_output(text, plugin.extra_output_patterns)
             safe = plugin.output_guard_reply or "这个话题先聊到这吧。"
@@ -420,10 +426,7 @@ class DefaultEventListener(EventListener):
                 plugin.stats[stat_name] = plugin.stats.get(stat_name, 0) + 1
                 text = safe
                 if stat_name == "filter_leak_blocked":
-                    try:
-                        ev._filter_leak_detected = True
-                    except Exception:
-                        pass
+                    filter_leak_replaced = True
                 logger.info("bigrobot-guard: %s hit: %r", stat_name, hit[:80])
 
         # 3.1c 输出侧 PII 脱敏：只遮住手机号 / 身份证号 / 邮箱 / 银行卡片段，不改整条回复
@@ -467,7 +470,6 @@ class DefaultEventListener(EventListener):
         # 3.1b 群忙期间被挡下的其他 @：在当前正常回复末尾带一句口语挂单；
         # 风控/泄露兜底句不是正常回复，不把挂单拼在它后面（留着下次正常回复再说），
         # 避免出现“这题被风控拦了。后面点名的小明别急”这种出戏拼接。
-        filter_leak_replaced = bool(getattr(ev, "_filter_leak_detected", False))
         if is_group and plugin.pending_notice_enabled and text and not filter_leak_replaced \
                 and not output_blocked:
             names = plugin.take_pending_mentions(True, chat_id)

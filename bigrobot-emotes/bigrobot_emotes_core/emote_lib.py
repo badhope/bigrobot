@@ -18,6 +18,38 @@ from typing import Callable, Iterable
 EMOTE_MARK_RE = re.compile(r"[\[（(【]\s*表情包\s*[:：]\s*([^\]）)】]{1,16}?)\s*[\]）)】]")
 MAX_LOCAL_BYTES = 512 * 1024
 MAX_DATA_LEN = 2000
+_B64_DATA_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
+
+
+def _safe_image_data(data: str) -> str:
+    """校验并返回可安全拼进 CQ 码的图片数据；非法返回空串。
+
+    URL/base64 会原样进入 `[CQ:image,file=...]`，必须拒绝 `]`、`[`、引号、控制字符和空白，
+    防止收藏库/持久化状态被污染后注入额外 CQ 码（如 `[CQ:at,qq=all]`）。
+    """
+    raw = str(data or "").strip()
+    if not raw or len(raw) > MAX_DATA_LEN:
+        return ""
+    low = raw.lower()
+    if low.startswith(("http://", "https://")):
+        if any(ch in raw for ch in "[]\"'\\<>") or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            return ""
+        return raw
+    if raw.startswith("base64://"):
+        payload = raw[len("base64://"):]
+        if payload.startswith("data:image/"):
+            if ";base64," not in payload:
+                return ""
+            payload = payload.split(";base64,", 1)[1]
+        if not payload or not _B64_DATA_RE.match(payload):
+            return ""
+        return raw
+    # 非 base64 的 data: URI 不能直接发送，也不是本地文件路径
+    if low.startswith("data:"):
+        return ""
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in "[]\"'<>" for ch in raw):
+        return ""
+    return raw
 
 # 情绪词 → 视觉标签同义词：模型写「开心」而库里标的是「得意」时也要能命中
 EMOTE_SYNONYMS: dict[str, list[str]] = {
@@ -132,7 +164,7 @@ class EmoteLib:
                 continue
             # 持久化状态只保留真正的图片条目，遇到其它类型直接丢弃。
             stored_kind = str(it.get("kind") or "image")
-            data = str(it.get("data") or "").strip()
+            data = _safe_image_data(str(it.get("data") or ""))
             if stored_kind != "image" or not data:
                 continue
             raw_ts = it.get("ts")
@@ -151,7 +183,8 @@ class EmoteLib:
         if len(self.items) > self.max_items:
             self.items = self.items[-self.max_items:]
         self.tags: dict[str, str] = {
-            str(k): str(v) for k, v in (tags or {}).items() if str(k) and str(v)
+            str(k)[:MAX_DATA_LEN]: str(v).strip()[:40]
+            for k, v in (tags or {}).items() if str(k) and str(v).strip()
         } if isinstance(tags, dict) else {}
         self._recent: list[str] = []
 
@@ -192,6 +225,9 @@ class EmoteLib:
         data = (data or "").strip()
         if not data or len(data) > MAX_DATA_LEN:
             return False, "data 为空或过长"
+        data = _safe_image_data(data)
+        if not data:
+            return False, "data 不是可发送的图片地址"
         if any(it["data"] == data for it in self.items):
             return False, "已在收藏库里（去重）"
         self.items.append({"summary": summary, "data": data, "group": group[:60], "ts": time.time()})
@@ -217,7 +253,9 @@ class EmoteLib:
 
     def to_cq_image(self, item: dict) -> str:
         """把库条目翻成 `[CQ:image,file=...]` 记号；不可发送返回空串。"""
-        data = str(item.get("data") or "").strip()
+        data = _safe_image_data(str(item.get("data") or ""))
+        if not data:
+            return ""
         if data.lower().startswith(("http://", "https://")):
             return f"[CQ:image,file={data}]"
         if data.startswith("base64://"):

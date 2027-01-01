@@ -31,6 +31,11 @@ public class ShellUtilsTest {
         check(!ShellUtils.isSameOrigin("http://a:5301/", "http://a:5300/"), "port differs");
         check(!ShellUtils.isSameOrigin("http://a:5300/", "http://a/"), "default port differs from explicit");
         check(ShellUtils.isSameOrigin("http://a/", "http://A:80/"), "default port + host case");
+        check(ShellUtils.shouldSendCookies("http://a:5300/file", "http://a:5300/"), "cookies same origin");
+        check(!ShellUtils.shouldSendCookies("https://cdn.test/file", "http://a:5300/"), "cookies cross origin");
+        check(!ShellUtils.shouldSendCookies("http://a:5300/file", ""), "cookies empty server");
+        check(!ShellUtils.shouldSendCookies("http://a:5300/file", null), "cookies null server");
+        check(!ShellUtils.shouldSendCookies(null, "http://a:5300/"), "cookies null download");
         check(ShellUtils.isSameOrigin("https://[::1]/x", "https://[::1]:443/"), "ipv6 default port");
         check(!ShellUtils.isSameOrigin("https://a:5300/", "http://a:5300/"), "https scheme differs");
         check(!ShellUtils.isSameOrigin("javascript:alert(1)", "http://a/"), "non-http scheme");

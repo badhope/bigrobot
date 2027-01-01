@@ -1,7 +1,7 @@
 # bigrobot-webguard — SSRF 安全网页抓取
 
 从 BigRobot 的 `core/url_guard.py` 与抓取工具边界移植、按 LangBot 插件形态重写的安全抓取插件
-（v0.0.11，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
+（v0.0.12，插件名 `badhope/bigrobot-webguard`，配置解析独立在 `bigrobot_webguard_core/config.py`）。给 LLM 一个 `safe_fetch_url` 抓取工具与 `search_web` 搜索工具。
 
 ## 拦住什么
 
@@ -25,7 +25,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-webguard-0.0.11.lbpkg
+lbp install dist/badhope-bigrobot-webguard-0.0.12.lbpkg
 pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / pypdf / python-docx / charset-normalizer
 ```
 
@@ -78,7 +78,7 @@ pip install -r requirements.txt   # httpx / trafilatura / lxml / defusedxml / py
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 93 passed
+python -m pytest tests -q   # 96 passed
 lbp build
 ```
 
@@ -88,6 +88,7 @@ HTTP 错误码、超时与网络错误、HTML 正文/标题抽取与编码兜底
 
 ## 更新记录
 
+- **0.0.12**：`safe_fetch` 与 `search_web` 新增 `_clamp_int`/`_clamp_float` 参数钳制（非法 max_bytes/max_redirects/timeout/limit 不再抛异常或走 NaN 超时），初始校验器抛任意异常都转成失败 dict，搜索词强制字符串、limit 3-8/timeout 3-30 秒钳制；新增 3 项加固单测，测试 93 → 96 passed。
 - **0.0.11**：`_decode` 改用 `charset-normalizer` 检测（候选 utf-8/gb18030/big5）并补 BOM 剥离，不再手写编码回退；`_verify_option` 改用标准库 `ssl.get_default_verify_paths()` 获取平台 CA 路径；新增 3 项单测，测试 90 → 93 passed。
 - **0.0.10**：把 HTML/DOCX/PDF/纯文本正文与编码提取拆到 `bigrobot_webguard_core/extractors.py`（`fetcher` 保留原名导出兼容），`fetcher.py` 只留网络抓取/搜索；新增 2 项 extractors 模块单测，测试 88 → 90 passed。
 

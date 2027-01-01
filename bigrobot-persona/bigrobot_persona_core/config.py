@@ -83,10 +83,18 @@ def parse_slot_overrides(raw) -> dict[str, dict[str, str]]:
     for pid, mapping in data.items():
         if not isinstance(pid, str) or not isinstance(mapping, dict):
             continue
-        clean = {str(k): str(v) for k, v in mapping.items()
-                 if isinstance(k, str) and isinstance(v, (str, int, float))}
-        if clean:
-            out[pid.strip()] = clean
+        clean: dict[str, str] = {}
+        for k, v in mapping.items():
+            if not isinstance(k, str):
+                continue
+            if isinstance(v, bool):
+                continue
+            if isinstance(v, float) and not math.isfinite(v):
+                continue
+            if isinstance(v, (str, int, float)):
+                clean[k[:64]] = str(v)[:200]
+        if clean and pid.strip():
+            out[pid.strip()[:64]] = clean
     return out
 
 

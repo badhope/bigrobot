@@ -1,6 +1,6 @@
 # bigrobot-actions — 动作风险分级 · 审批 · 审计哈希链
 
-从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.16，插件名 `badhope/bigrobot-actions`）。
+从 BigRobot 的动作风控层（`core/actions/*`）移植的 LangBot 插件（v0.0.17，插件名 `badhope/bigrobot-actions`）。
 给 LLM 的平台调用装上「先分级、再判权、危险动作人工批、全程可校验」四道闸。
 
 ## 做了什么
@@ -32,7 +32,7 @@
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-actions-0.0.16.lbpkg
+lbp install dist/badhope-bigrobot-actions-0.0.17.lbpkg
 ```
 
 权限：`storage.plugin`、`bot.read`、`bot.platform_api`、`bot.message.send`。其中 `bot.read` 用于群名片同步时列出机器人列表；安装后需在插件权限页确认授予全部声明的权限（或通过 `PUT /api/v1/plugins/badhope/bigrobot-actions/permissions` 带 `confirm=true` 确认）。
@@ -77,7 +77,7 @@ lbp install dist/badhope-bigrobot-actions-0.0.16.lbpkg
 ## 测试
 
 ```bash
-python -m pytest tests -q   # 77 passed
+python -m pytest tests -q   # 83 passed
 lbp build
 ```
 
@@ -93,5 +93,6 @@ lbp build
 
 ## 更新记录
 
+- **0.0.17**：脱敏/去 NUL 统一把字典键 `str(k)` 归一（非字符串键不再让审计 canonical JSON 抛 `TypeError`）；`import_state` 按白名单重建审批记录并清洗全部字段（截断 dropped/字符串、拒绝 bool/非有限过期时间、params 键转字符串），异常 `created_at` 不再让 `pending()` 排序崩溃；`approve()` 外层捕获执行器异常并把审批置 `failed`，不再卡在 `executing`；审批人校验拒绝带 `origin` 的 `admin@qq:123` 冒充；群名片同步对超长/Unicode 数字 ID 保留字符串不再 `int()` 崩溃；新增 6 项加固单测，测试 77 → 83 passed。
 - **0.0.16**：`persist()` 去掉从未生效的 `force` 参数（调用方全部改为无条件直写，避免“看似可跳过落盘”的假接口）；测试 77 passed。
 - **0.0.15**：`export_state()` 改为逐条拷贝，外部修改导出文档不再污染内存审计链；离线校验对畸形 `count`/`next_id`/记录 id 返回失败而非抛异常；群名片同步状态被写脏（`at`/`ok`/`failed` 非数字、`failures` 非列表）时自动同步与状态输出仍正常（测试 77 passed）。

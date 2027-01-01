@@ -59,6 +59,7 @@ def _fmt_duration(seconds: float) -> str:
 
 DEFAULT_STATS: dict[str, int] = {
     "loop_muted": 0,
+    "command_blocked": 0,
     "injection_blocked": 0,
     "hidden_text_blocked": 0,
     "bloat_blocked": 0,
@@ -88,6 +89,7 @@ class BigRobotGuardPlugin(BasePlugin):
         )
         self.rng = random.random
         self.stats: dict[str, int] = dict(DEFAULT_STATS)
+        self._saved_stats: dict[str, int] = dict(DEFAULT_STATS)
         self._state_loaded = False
         self._storage_failed = False
 
@@ -226,11 +228,17 @@ class BigRobotGuardPlugin(BasePlugin):
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in self.stats:
-                if isinstance(stats.get(k), int):
-                    self.stats[k] = stats[k]
+                val = stats.get(k)
+                if isinstance(val, int) and not isinstance(val, bool):
+                    self.stats[k] = max(0, val)
+        self._saved_stats = dict(self.stats)
 
     async def persist(self, *, force: bool = False) -> None:
-        if not force and not self.loop_guard.is_dirty():
+        if (
+            not force
+            and not self.loop_guard.is_dirty()
+            and self.stats == self._saved_stats
+        ):
             return
         payload = {
             "loop_guard": self.loop_guard.export_state(),
@@ -242,6 +250,7 @@ class BigRobotGuardPlugin(BasePlugin):
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             )
             self.loop_guard.clear_dirty()
+            self._saved_stats = dict(self.stats)
             self._storage_failed = False
         except Exception as e:
             first_fail = not self._storage_failed
@@ -317,6 +326,7 @@ class BigRobotGuardPlugin(BasePlugin):
             logger.warning("bigrobot-guard: timeout fallback reply failed: %s", e)
             return
         self.stats["timeout_fallback"] = self.stats.get("timeout_fallback", 0) + 1
+        await self.persist()
         self._busy_until.pop(key, None)
         self._busy_seq[key] = self._busy_seq.get(key, 0) + 1
         logger.warning(

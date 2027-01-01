@@ -1,7 +1,7 @@
 # BigRobot Emotes — LangBot 表情 / 梗图 / 拟人分段插件
 
 从 BigRobot（`badhope/bigrobot`）的 `gateway/humanize.py` 与表情/梗图库逻辑移植而来的 LangBot 插件
-（v0.0.13，插件名 `badhope/bigrobot-emotes`）。
+（v0.0.14，插件名 `badhope/bigrobot-emotes`）。
 
 三件事：
 
@@ -14,9 +14,9 @@
 
 ## 安装
 
-- **WebUI**：上传 `dist/badhope-bigrobot-emotes-0.0.13.lbpkg` 或在插件市场安装。
+- **WebUI**：上传 `dist/badhope-bigrobot-emotes-0.0.14.lbpkg` 或在插件市场安装。
 - **开发目录**：把整个 `bigrobot-emotes/` 放进 LangBot 的 `plugins/` 目录后重启。
-- **本地打包**：`lbp build` → `dist/badhope-bigrobot-emotes-0.0.13.lbpkg`。
+- **本地打包**：`lbp build` → `dist/badhope-bigrobot-emotes-0.0.14.lbpkg`。
 
 ## 配置
 
@@ -60,7 +60,7 @@
 
 ```bash
 cd bigrobot-emotes
-python3 -m pytest tests -q   # 61 passed
+python3 -m pytest tests -q   # 64 passed
 ruff check --select F,E9,B .
 lbp build
 ```
@@ -85,6 +85,7 @@ bigrobot-emotes/
 
 ## 更新记录
 
+- **0.0.14**：新增 `_safe_image_data` 校验：URL 拒绝方括号/引号/反斜杠/尖括号/空白/控制字符，`base64://` 要求非空且匹配 base64 字符（支持 `data:image/...;base64,` 前缀），本地路径拒绝控制字符/引号/尖括号/方括号，非 base64 `data:` URI 不再当本地路径放行；`add()`、`__init__()`/load 与 `to_cq_image()` 全链路防 CQ 码注入；`tags` 键值截断、`load_state` 统计拒绝 bool/负数；新增 3 项加固单测，测试 61 → 64 passed。
 - **0.0.13**：`persist()` 去掉未生效的 `force` 参数并同步命令调用，清理假接口；测试 61 passed。
 - **0.0.12**：收藏库加载对 `ts` 非法/非有限数值回退 0，超过 `max_emotes` 的旧条目在加载与配置同步时裁剪，坏状态不再拖垮插件（测试 61 passed）。
 - **0.0.11**：配置解析抽取到 `bigrobot_emotes_core/config.py`（修正布尔/NaN 等异常输入），清理部署专用梗图提示词与同义词，README 对齐当前命令与默认值。

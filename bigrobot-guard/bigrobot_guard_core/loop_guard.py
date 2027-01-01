@@ -52,6 +52,8 @@ WINDOW_QUESTION = 600.0
 WINDOW_TURNS = 1200.0
 WINDOW_RAPID = 12
 MAX_TRACKED_CHATS = 500
+MAX_MUTES = 1000
+MAX_HISTORY = 2000
 
 _REASON_TEXT = {
     "closing_loop": "道别复读",
@@ -195,8 +197,8 @@ class LoopGuard:
             self._mutes.pop(key, None)
             self._mark_dirty()
 
-        if len(self._state) > MAX_TRACKED_CHATS:
-            self._state.pop(next(iter(self._state)))
+        if key not in self._state and len(self._state) >= MAX_TRACKED_CHATS:
+            self._state.pop(next(iter(self._state)), None)
         st = self._state.setdefault(key, _PeerState())
 
         body = (text or "").strip()
@@ -283,18 +285,23 @@ class LoopGuard:
             return self._mute(key, "bot_name", now)
         return Verdict(False)
 
+    def _trim_chat_map(self, mapping: dict) -> None:
+        while len(mapping) > MAX_TRACKED_CHATS:
+            mapping.pop(next(iter(mapping)), None)
+
     def record_outgoing(self, chat_key: str, message_id: str | None, text: str) -> None:
         """记下我们自己发出的消息（供回复自 / 回声 / 秒回判定）。"""
         self._last_out_at[chat_key] = self._now()
+        self._trim_chat_map(self._last_out_at)
         if message_id:
             ids = self._own_ids.setdefault(chat_key, OrderedDict())
             ids[str(message_id)] = True
             while len(ids) > 200:
                 ids.popitem(last=False)
-            if len(self._own_ids) > MAX_TRACKED_CHATS:
-                self._own_ids.pop(next(iter(self._own_ids)))
+            self._trim_chat_map(self._own_ids)
         if text:
             self._last_reply[chat_key] = text
+            self._trim_chat_map(self._last_reply)
 
     # ---- 给事件监听器用的只读小工具 ----
 
@@ -313,7 +320,7 @@ class LoopGuard:
         self._prune_mutes(now)
         out = []
         for k, v in sorted(self._mutes.items()):
-            chat, peer = k.rsplit(":", 1)
+            chat, peer = k.rsplit(":", 1) if ":" in k else (k, "")
             out.append(
                 {
                     "chat": chat,
@@ -345,13 +352,23 @@ class LoopGuard:
     ) -> None:
         """外部直接下静默（止损/运维用）。"""
         now = self._now()
+        until_ts = now + self._mute_s
+        if until is not None:
+            try:
+                candidate = float(until)
+            except (TypeError, ValueError, OverflowError):
+                candidate = float("nan")
+            if math.isfinite(candidate):
+                until_ts = candidate
+        reason_text = str(reason or "manual").replace("\x00", "")[:80] or "manual"
         self._mutes[f"{chat}:{peer}"] = {
-            "until": until or (now + self._mute_s),
-            "reason": reason,
+            "until": until_ts,
+            "reason": reason_text,
             "hits": 1,
             "drops": 0,
             "at": now,
         }
+        self._trim_mutes()
         self._save()
 
     # ---------------- 状态导出 / 导入（LangBot 插件存储） ----------------
@@ -384,11 +401,14 @@ class LoopGuard:
                 continue
             out[k] = {
                 "until": cls._num(v.get("until")),
-                "reason": str(v.get("reason") or "mute")[:80],
+                "reason": str(v.get("reason") or "mute").replace("\x00", "")[:80] or "mute",
                 "hits": max(1, cls._as_int(v.get("hits"), 1)),
                 "drops": max(0, cls._as_int(v.get("drops"), 0)),
                 "at": cls._num(v.get("at")),
             }
+        if len(out) > MAX_MUTES:
+            kept = sorted(out.items(), key=lambda kv: kv[1].get("at", 0), reverse=True)[:MAX_MUTES]
+            out = dict(kept)
         return out
 
     @classmethod
@@ -400,6 +420,9 @@ class LoopGuard:
             if not isinstance(k, str) or ":" not in k or not isinstance(v, dict):
                 continue
             out[k] = {"hits": max(0, cls._as_int(v.get("hits"), 0)), "at": cls._num(v.get("at"))}
+        if len(out) > MAX_HISTORY:
+            kept = sorted(out.items(), key=lambda kv: kv[1].get("at", 0), reverse=True)[:MAX_HISTORY]
+            out = dict(kept)
         return out
 
     def export_state(self) -> dict:
@@ -412,8 +435,8 @@ class LoopGuard:
             self._mutes = self._clean_mutes(data.get("mutes"))
         if isinstance(data.get("history"), dict):
             self._history = self._clean_history(data.get("history"))
-        self._prune_mutes(self._now())
         self._dirty = False
+        self._prune_mutes(self._now())
 
     def is_dirty(self) -> bool:
         return self._dirty
@@ -426,18 +449,29 @@ class LoopGuard:
     def _mark_dirty(self) -> None:
         self._dirty = True
 
+    def _trim_mutes(self) -> None:
+        if len(self._mutes) > MAX_MUTES:
+            oldest = sorted(self._mutes.items(), key=lambda kv: kv[1].get("at", 0))[: len(self._mutes) - MAX_MUTES]
+            for old_key, _ in oldest:
+                self._mutes.pop(old_key, None)
+
     def _mute(self, key: str, reason: str, now: float) -> Verdict:
         prev = self._history.get(key) or {}
         hits = int(prev.get("hits", 0)) + 1 if now - float(prev.get("at", 0)) < 7200 else 1
         duration = min(MAX_MUTE_S, self._mute_s * (2 ** min(hits - 1, 3)))
         self._history[key] = {"hits": hits, "at": now}
+        if len(self._history) > MAX_HISTORY:
+            oldest = sorted(self._history.items(), key=lambda kv: kv[1].get("at", 0))[: len(self._history) - MAX_HISTORY]
+            for old_key, _ in oldest:
+                self._history.pop(old_key, None)
         self._mutes[key] = {
             "until": now + duration,
-            "reason": reason,
+            "reason": str(reason or "manual").replace("\x00", "")[:80] or "manual",
             "hits": hits,
             "drops": int((self._mutes.get(key) or {}).get("drops", 0)),
             "at": now,
         }
+        self._trim_mutes()
         self._state.pop(key, None)
         self._save()
         return Verdict(True, reason, now + duration)

@@ -67,6 +67,11 @@ public final class ShellUtils {
     }
 
     /** 严格同源（协议 + 主机 + 有效端口），未省略端口时按协议默认端口补全。 */
+    /** 仅对控制台同源下载附带会话 Cookie，跨域下载不泄露登录态。 */
+    public static boolean shouldSendCookies(String downloadUrl, String serverUrl) {
+        return serverUrl != null && !serverUrl.isEmpty() && isSameOrigin(downloadUrl, serverUrl);
+    }
+
     public static boolean isSameOrigin(String a, String b) {
         URI x = parseHttpUri(a);
         URI y = parseHttpUri(b);

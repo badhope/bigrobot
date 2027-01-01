@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import ipaddress
 import json
 import logging
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -47,6 +49,54 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_relations_state_v1"
 RELATIONS_MARKER = "【群友印象｜内部参考"
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁止 OneBot HTTP 客户端跟随重定向，避免把 Authorization 带到其它主机。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# 显式空 ProxyHandler：忽略环境变量里的 http_proxy，防止带 Bearer token 的本地 OneBot 请求被代理走。
+_ONEBOT_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
+
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _normalize_onebot_host(raw: str) -> str:
+    """校验 NapCat HTTP 监听主机并规范化；非法返回空串。"""
+    host = str(raw or "").strip()
+    if not host:
+        return ""
+    if host in ("0.0.0.0", "::", "[::]"):
+        return "127.0.0.1"
+    if host.startswith("[") or host.endswith("]"):
+        if not (host.startswith("[") and host.endswith("]")):
+            return ""
+        inner = host[1:-1]
+        if not inner or "%" in inner:
+            return ""
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            return ""
+        return f"[{inner}]"
+    if ":" in host:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return ""
+        return f"[{host}]"
+    if len(host) > 253:
+        return ""
+    labels = host.split(".")
+    if not labels or any(not _HOST_LABEL_RE.match(label) for label in labels):
+        return ""
+    return host
 
 
 def _session_identity(session) -> tuple[str, str, bool]:
@@ -373,17 +423,15 @@ class BigRobotRelationsPlugin(BasePlugin):
                 for srv in servers:
                     if not isinstance(srv, dict) or not srv.get("enable", True):
                         continue
-                    host = str(srv.get("host") or "127.0.0.1").strip()
-                    if any(ch in host for ch in "/?#@ \t\r\n"):
+                    host = _normalize_onebot_host(str(srv.get("host") or "127.0.0.1"))
+                    if not host:
                         continue
-                    if host in ("0.0.0.0", "::", "[::]"):
-                        host = "127.0.0.1"
-                    elif ":" in host and not (host.startswith("[") and host.endswith("]")):
-                        host = f"[{host}]"
                     port = as_int(srv.get("port"), 3000)
                     if not 1 <= port <= 65535:
                         continue
-                    return f"http://{host}:{port}", str(srv.get("token") or "")
+                    token = str(srv.get("token") or "")
+                    token = "".join(ch for ch in token if ch not in "\r\n")
+                    return f"http://{host}:{port}", token
         raise RuntimeError("找不到可用的 NapCat OneBot HTTP 配置")
 
     def _fetch_group_history_sync(self, group_id: str, count: int) -> dict:
@@ -395,7 +443,7 @@ class BigRobotRelationsPlugin(BasePlugin):
             headers["Authorization"] = "Bearer " + token
         req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=12) as resp:
+            with _ONEBOT_OPENER.open(req, timeout=12) as resp:
                 raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"OneBot HTTP {exc.code}") from exc

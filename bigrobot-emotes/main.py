@@ -115,8 +115,9 @@ class BigRobotEmotesPlugin(BasePlugin):
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in DEFAULT_STATS:
-                if isinstance(stats.get(k), int):
-                    self.stats[k] = stats[k]
+                val = stats.get(k)
+                if isinstance(val, int) and not isinstance(val, bool):
+                    self.stats[k] = max(0, val)
 
     async def persist(self) -> None:
         payload = {"library": self.library.export(), "stats": self.stats}

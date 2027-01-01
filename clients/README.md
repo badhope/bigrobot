@@ -2,7 +2,7 @@
 
 一个**壳客户端**：把部署在服务器上的 BigRobot / LangBot 控制台包装成 Windows 桌面程序和 Android 应用。机器人后端、QQ 协议端和插件仍运行在服务器，客户端只负责连接、加载控制台并提供原生增强；不保存账号密码，也不内置机器人逻辑。
 
-当前模板版本：**1.2.4**（桌面 Electron + Android 原生 WebView）。
+当前模板版本：**1.2.5**（桌面 Electron + Android 原生 WebView）。
 
 ## 功能概览
 
@@ -43,7 +43,7 @@ export ECJ_JAR=/path/to/ecj.jar                  # 无 javac 时提供；有 jav
 ./test/run_tests.sh                               # ShellUtils JVM 单测（无 javac 时同样需要 ECJ_JAR）
 ```
 
-- minSdk 26 / targetSdk 34，版本 1.2.4 (124)，包名 `top.badhope.bigrobot`；版本号由 `AndroidManifest.xml` 单一来源提供（构建脚本与运行时 User-Agent/关于页自动读取）。
+- minSdk 26 / targetSdk 34，版本 1.2.5 (125)，包名 `top.badhope.bigrobot`；版本号由 `AndroidManifest.xml` 单一来源提供（构建脚本与运行时 User-Agent/关于页自动读取）。
 - 首次打开填写控制台地址，可点击「测试连接」检查 `/healthz`，保存后进入控制台；支持最近地址芯片、清除本机登录状态与 ⋮ 菜单（分享/复制/清除/关于）。
 - 只允许同源页面在 WebView 内打开，其他 `http(s)` / `mailto` / `tel` 链接跳到系统应用；支持 HTTPS 与局域网 HTTP；`blob:` 下载脚本带一次性令牌，第三方 iframe 无法直接调用 `BigRobotAndroid.saveBase64`。
 - 普通文件下载交给系统 DownloadManager；控制台生成的 `blob:` 导出文件会校验页面来源后保存到下载目录（Android 10+ 走 MediaStore，无存储权限；Android 8–9 未授权时存应用专属下载目录）。

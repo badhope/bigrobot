@@ -15,7 +15,7 @@ BigRobot 的通用角色人设插件（LangBot 4.12+）。提供一个可复用�
 ## 安装与配置
 
 ```bash
-lbp install dist/badhope-bigrobot-persona-0.1.8.lbpkg
+lbp install dist/badhope-bigrobot-persona-0.1.9.lbpkg
 ```
 
 插件配置项：`inject_enabled`、`inject_mode`（append/replace）、`default_persona`（默认 `demo`）、`persona_slot_overrides`、`persona_edge_level`、`persona_edge_overrides`、`gate_mode`、`gate_max_rounds`（1-3，默认 1）、`model_uuid`、`rewrite_timeout_s`、`attach_images_enabled`、`attach_max_images`、`persona_caps_items`。
@@ -123,6 +123,7 @@ lbp build
 
 插件存储键 `bigrobot_persona_state_v1`，只保存当前角色、会话覆盖、统计与最近 20 条体检摘要；用户原话只保存在内存（每个会话最近 1 条）。不要把具体业务角色卡、真实群聊内容或密钥提交到公开仓库。
 
+- 0.1.9：`load_state` 的 `chat_overrides` 限 500 项/键长 200，recent 先取最后 20 再清洗并安全处理超大整数时间戳，统计拒绝 bool/负数；图片收集拒绝空 payload、空 `base64://` 与非 base64 data URL；`quality.judge` 拒绝非对象 JSON、bool/Infinity 分数；`persona_caps` 非法 ids 容器清洗并封顶 200；槽位覆盖拒绝 bool/NaN 并截断键值；角色卡 slots 过滤 bool/NaN、edge_levels 只接受非空字符串；新增 6 项加固单测，测试 89 → 95 passed。
 - 0.1.8：把当前消息/引用图片收集与 `ContentElement` 归一化抽到 `bigrobot_persona_core/media.py`（新增 3 项模块单测），删除未引用的旧 quality 辅助与 `match_persona` 死代码；测试 86 → 89 passed。
 - 0.1.7：角色卡加载过滤畸形 lore/知识项与非有限数值（Inf/NaN 回退默认），坏字段不再让渲染崩；`normalize_edge_level` 安全处理 NaN/Inf/布尔；持久化状态里的畸形 `recent`/统计不再让状态输出抛异常（测试 86 passed）。
 - 0.1.6：配置解析/JSON 覆盖解析抽取到 `bigrobot_persona_core/config.py`（`PersonaConfig`），补齐异常输入容错与 manifest 默认值一致性测试，移除未用旧钩子 `tail_reminder_block`；测试 82 passed。

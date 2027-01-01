@@ -61,7 +61,7 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## Shell clients
 
-`clients/` provides two generic client shells decoupled from any deployment (v1.2.4):
+`clients/` provides two generic client shells decoupled from any deployment (v1.2.5):
 
 - **Desktop (`clients/desktop/`)**: Electron portable single EXE with named environment profiles, config import/export, `/healthz` diagnostics, offline recovery page, system tray, background health monitoring with exponential backoff and notifications, silent start to tray, download notifications, window state persistence and portable exe packaging.
 - **Android (`clients/android/`)**: zero-dependency native WebView shell with recent URLs, file chooser, native JS dialogs, DownloadManager and `blob:` export downloads, auto-reconnect when the network returns, renderer crash recovery, a ⋮ menu for share/copy/about, adaptive icon and self-signed APK build.
@@ -101,15 +101,16 @@ README.en.md           English README
 
 ## Development and verification
 
-Latest local verification (2026-12-31):
+Latest local verification (2027-01-01):
 
-- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 486 tests pass (persona 89 / guard 106 / actions 77 / emotes 61 / relations 43 / webguard 93 / tools 17); `lbp build` succeeds for all 7 `.lbpkg` packages.
+- 7 plugins: `ruff` (F/E9/B) passes; `pytest` 543 tests pass (persona 95 / guard 115 / actions 83 / emotes 64 / relations 73 / webguard 96 / tools 17); `lbp build` succeeds for all 7 `.lbpkg` packages.
 - Console theme template and desktop setup page: headless Chromium screenshot review passed (light/dark, 1280×982 setup page without overflow).
-- Desktop client: `cd clients/desktop && node --test test/*.test.cjs` 16 tests pass (lib 14 + version consistency 1 + bridge contract 1); `node --check main.cjs / lib.cjs / preload.cjs` passes.
-- Android: `ShellUtilsTest` 66 JVM assertions pass (compiled with ECJ); no Android SDK is available here, so no APK was built.
+- Desktop client: `cd clients/desktop && node --test test/*.test.cjs` 18 tests pass (lib 14 + version consistency 1 + bridge contract 1 + IPC sender contract 1); `node --check main.cjs / lib.cjs / preload.cjs` passes.
+- Android: `ShellUtilsTest` 71 JVM assertions pass (compiled with ECJ); no Android SDK is available here, so no APK was built.
 
 ## Changelog
 
+- **2027-01-01**: Round 19 deep check across six plugins and both clients — actions (`import_state` whitelist rebuild/sanitization, executor exception marks approval `failed` instead of stuck `executing`, approver origin spoof rejection, non-string redaction keys, huge group-card IDs); guard (immediate stats persistence, loop-guard capacity/mute sanitization/import dirty flag, throttle empty-chat cleanup, local filter-leak flag); persona (`load_state` override cap and huge timestamps, image data URLs, judge scores, cap ids, slot/card filtering); relations (member/group/recent caps and whitelists, recent off-by-one fix, precise `forget_member` last-speaker cleanup, OneBot host validation with no-proxy/no-redirect request opener); emotes (CQ-injection payload rejection, tag truncation, stats cleanup); webguard (fetch/search parameter clamping and checker-exception handling); desktop IPC restricted to the local setup page with a static contract test, `runHealthCheck` releases its busy flag in `finally`; Android only attaches cookies to same-origin downloads, disables auto-redirect on probe, reloads after clearing session; plugin tests 486 → **543 passed**, desktop 16 → **18 passed**, Android 66 → **71 checks**; client 1.2.5 (Android 125); fresh screenshot review.
 - **2026-12-31**: Round 18 full scan and hand-written code replacement: `bandit` reports only low/not-applicable items and `vulture` only flags SDK callback parameters; Android `ShellUtils.isHealthPayload` hand-written JSON scanner accepted several malformed payloads and is replaced by strict `minimal-json` parsing (+8 assertions, 58 → **66 checks**); desktop `probeServer` now uses built-in `fetch` streaming with the same 4 KiB/overall-deadline limits, and `sameOrigin` no longer treats opaque `file:/about:/data:` origins as equal; webguard `_decode` now uses `charset-normalizer` plus BOM/meta charset handling (90 → 93) and both webguard/tools CA lookup uses `ssl.get_default_verify_paths()` (tools 15 → 17); total **486 passed**, desktop 16 passed, client 1.2.4 (Android 124); fresh screenshot review.
 - **2026-12-31**: Round 17 client bridge hardening: Android `blob:` downloads now use a one-time random token flow (generated in the main process, passed through the injected script, constant-time checked and immediately consumed by `saveBase64`/`reportDownloadError`, cleared on page start/server switch/destroy), blocking same-page third-party iframes from calling the JS bridge directly; 8 new `ShellUtils` token assertions and 1 bridge-contract test; client 1.2.3 (Android 123); Android 58 checks, desktop 16 passed; fresh screenshot review.
 - **2026-12-31**: Round 16 cleanup, stale-content removal and modularization: fixed stale client version literals (desktop preload/setup fallbacks, Android `MainActivity` User-Agent, `electron-smoke` assertion) with single-source resolution and a version-consistency test; removed unreferenced dead code in persona/guard/relations and ineffective `force` parameters in actions/emotes; extracted persona `media.py`, webguard `extractors.py`, and pure desktop window/setup helpers into `lib.cjs`; dropped unused Android string/color resources; plugin tests 476 → **481 passed**, desktop 12 → **15 passed**, Android `ShellUtilsTest` 50 checks; client version 1.2.2 (Android 122); fresh screenshot review.

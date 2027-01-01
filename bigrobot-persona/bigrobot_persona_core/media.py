@@ -73,9 +73,15 @@ def collect_images(chain, *, max_bytes: int = 4 * 1024 * 1024) -> list[dict]:
         b64 = raw.strip()
         if b64.startswith("base64://"):
             b64 = "data:image/jpeg;base64," + b64[len("base64://"):]
-        elif not b64.startswith("data:image/"):
+        elif b64.startswith("data:image/"):
+            if ";base64," not in b64:
+                return
+            b64 = b64.split(";base64,", 1)[0] + ";base64," + b64.split(";base64,", 1)[1].strip()
+        else:
             b64 = "data:image/jpeg;base64," + b64
-        payload = b64.split(";base64,", 1)[-1]
+        payload = b64.split(";base64,", 1)[-1] if ";base64," in b64 else ""
+        if not payload:
+            return
         if len(payload) > 4 * ((max_bytes + 2) // 3):
             return
         h = hashlib.sha256(payload.encode("ascii", "ignore")).hexdigest()

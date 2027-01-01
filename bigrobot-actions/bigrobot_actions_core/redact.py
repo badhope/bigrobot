@@ -39,10 +39,11 @@ def mask_value(value: Any, depth: int = 0) -> Any:
     if isinstance(value, dict):
         result = {}
         for k, v in value.items():
-            if isinstance(k, str) and _SENSITIVE_KEYS.search(k):
-                result[k] = _MASK if v not in (None, "") else v
+            key = str(k)
+            if _SENSITIVE_KEYS.search(key):
+                result[key] = _MASK if v not in (None, "") else v
             else:
-                result[k] = mask_value(v, depth + 1)
+                result[key] = mask_value(v, depth + 1)
         return result
     if isinstance(value, (list, tuple)):
         return [mask_value(v, depth + 1) for v in list(value)[:20]]
@@ -68,7 +69,7 @@ def strip_null_bytes(value: Any) -> Any:
         return value.replace("\x00", "") if "\x00" in value else value
     if isinstance(value, dict):
         return {
-            (k.replace("\x00", "") if isinstance(k, str) else k): strip_null_bytes(v)
+            str(k).replace("\x00", ""): strip_null_bytes(v)
             for k, v in value.items()
         }
     if isinstance(value, (list, tuple)):

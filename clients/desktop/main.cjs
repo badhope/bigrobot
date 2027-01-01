@@ -139,6 +139,30 @@ function isSetupPage(urlString) {
   return isSetupPageUrl(urlString, SETUP_PAGE);
 }
 
+function senderUrl(event) {
+  try {
+    if (event && event.senderFrame && event.senderFrame.url) return event.senderFrame.url;
+    if (event && event.sender && typeof event.sender.getURL === 'function') return event.sender.getURL();
+  } catch {
+    // 读取 sender 信息失败按非可信处理
+  }
+  return '';
+}
+
+function isMainSender(event) {
+  return Boolean(
+    mainWindow
+    && !mainWindow.isDestroyed()
+    && event
+    && event.sender
+    && event.sender === mainWindow.webContents
+  );
+}
+
+function isSetupSender(event) {
+  return isMainSender(event) && isSetupPage(senderUrl(event));
+}
+
 function isOfflineSetupOpen() {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   const url = mainWindow.webContents.getURL();
@@ -318,8 +342,18 @@ async function runHealthCheck() {
   const cfg = loadConfig(configFile());
   if (!cfg.healthMonitor) return;
   healthBusy = true;
-  const res = await probeServer(base, 4000);
-  healthBusy = false;
+  let res;
+  try {
+    res = await probeServer(base, 4000);
+  } catch (err) {
+    res = {
+      ok: false,
+      latencyMs: 0,
+      message: err && err.message ? String(err.message) : '探测失败',
+    };
+  } finally {
+    healthBusy = false;
+  }
   if (base !== currentServerUrl) return;
   if (res.ok && res.bigrobot) {
     const wasOffline = connection.state === 'offline' || connection.state === 'idle';
@@ -721,7 +755,8 @@ function registerDownloadHandler() {
 }
 
 function registerIpc() {
-  ipcMain.handle('desktop:get-config', () => {
+  ipcMain.handle('desktop:get-config', (event) => {
+    if (!isSetupSender(event)) return { ok: false, error: 'forbidden' };
     const cfg = loadConfig(configFile());
     return {
       ...cfg,
@@ -735,7 +770,8 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle('desktop:test-server', async (_event, url) => {
+  ipcMain.handle('desktop:test-server', async (event, url) => {
+    if (!isSetupSender(event)) return { ok: false, status: 0, latencyMs: 0, bigrobot: false, message: '无权访问' };
     const res = await probeServer(url);
     const normalized = normalizeServerUrl(url);
     if (normalized && currentServerUrl && normalized === currentServerUrl) {
@@ -744,7 +780,8 @@ function registerIpc() {
     return res;
   });
 
-  ipcMain.handle('desktop:save-server', async (_event, url, name) => {
+  ipcMain.handle('desktop:save-server', async (event, url, name) => {
+    if (!isSetupSender(event)) return { ok: false, message: '无权访问' };
     const normalized = normalizeServerUrl(url);
     if (!normalized) return { ok: false, message: '地址格式不正确，需要 http:// 或 https:// 开头的完整地址' };
     const cfg = saveServerProfile(configFile(), normalized, name);
@@ -753,37 +790,44 @@ function registerIpc() {
     return { ok: true, url: cfg.serverUrl, profiles: cfg.profiles, profileName: active ? active.name : '' };
   });
 
-  ipcMain.handle('desktop:open-settings', () => {
+  ipcMain.handle('desktop:open-settings', (event) => {
+    if (!isSetupSender(event)) return { ok: false };
     showSetup();
     return { ok: true };
   });
 
-  ipcMain.handle('desktop:open-external', (_event, url) => {
+  ipcMain.handle('desktop:open-external', (event, url) => {
+    if (!isSetupSender(event)) return { ok: false };
     openExternal(url);
     return { ok: true };
   });
 
-  ipcMain.handle('desktop:retry-console', () => {
+  ipcMain.handle('desktop:retry-console', (event) => {
+    if (!isSetupSender(event)) return { ok: false };
     const base = currentServerUrl || loadConfig(configFile()).serverUrl;
     if (base) loadConsole(base);
     else showSetup();
     return { ok: Boolean(base) };
   });
 
-  ipcMain.handle('desktop:copy-text', (_event, text) => {
+  ipcMain.handle('desktop:copy-text', (event, text) => {
+    if (!isSetupSender(event)) return { ok: false };
     clipboard.writeText(String(text || '').slice(0, 20000));
     return { ok: true };
   });
 
-  ipcMain.handle('desktop:minimize', () => {
+  ipcMain.handle('desktop:minimize', (event) => {
+    if (!isSetupSender(event)) return;
     if (mainWindow) mainWindow.minimize();
   });
-  ipcMain.handle('desktop:maximize', () => {
+  ipcMain.handle('desktop:maximize', (event) => {
+    if (!isSetupSender(event)) return;
     if (!mainWindow) return;
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
-  ipcMain.handle('desktop:close-window', () => {
+  ipcMain.handle('desktop:close-window', (event) => {
+    if (!isSetupSender(event)) return;
     if (mainWindow) mainWindow.close();
   });
 }

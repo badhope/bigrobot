@@ -75,6 +75,14 @@ def response_ok(raw: typing.Any) -> tuple[bool, str]:
     return True, ""
 
 
+def _onebot_id(value: str) -> int | str:
+    """把纯 ASCII 数字 ID 转成 int 交给 OneBot；超长/非 ASCII 数字保持字符串，避免 int() 溢出或误转。"""
+    raw = str(value or "").strip()
+    if raw and raw.isascii() and raw.isdigit() and len(raw) <= 20:
+        return int(raw)
+    return raw
+
+
 async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name: str,
                            preferred_bot: str = "") -> dict:
     """给所有群设置机器人群名片。
@@ -103,9 +111,9 @@ async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name
         "failed": 0,
         "failures": [],
     }
-    uid_value = int(user_id) if user_id.isdigit() else user_id
+    uid_value = _onebot_id(user_id)
     for gid in group_ids:
-        gid_value = int(gid) if gid.isdigit() else gid
+        gid_value = _onebot_id(gid)
         try:
             raw = await call_platform_api(
                 qq_uuid,

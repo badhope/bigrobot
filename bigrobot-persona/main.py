@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -175,28 +176,40 @@ class BigRobotPersonaPlugin(BasePlugin):
             self.persona_id = pid
         overrides = data.get("chat_overrides")
         if isinstance(overrides, dict):
-            self.chat_overrides = {str(k): str(v) for k, v in overrides.items()
-                                   if isinstance(v, str) and (v == "" or v in self.cards)}
+            clean_overrides: list[tuple[str, str]] = []
+            for k, v in overrides.items():
+                if not isinstance(v, str) or not (v == "" or v in self.cards):
+                    continue
+                ks = str(k)
+                if ks and len(ks) <= 200:
+                    clean_overrides.append((ks, v))
+            self.chat_overrides = dict(clean_overrides[-500:])
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in STAT_KEYS:
                 val = stats.get(k)
                 if isinstance(val, int) and not isinstance(val, bool):
-                    self.stats[k] = val
+                    self.stats[k] = max(0, val)
         recent = data.get("recent")
         if isinstance(recent, list):
             clean_recent = []
-            for r in recent:
+            for r in recent[-RECENT_MAX:]:
                 if not isinstance(r, dict):
                     continue
                 t = r.get("t")
-                if isinstance(t, bool) or not isinstance(t, (int, float)) or not (0 <= float(t) < 4102444800):
-                    t = 0
+                if isinstance(t, bool):
+                    ts = 0
+                elif isinstance(t, int):
+                    ts = int(t) if 0 <= t < 4102444800 else 0
+                elif isinstance(t, float):
+                    ts = int(t) if math.isfinite(t) and 0 <= t < 4102444800 else 0
+                else:
+                    ts = 0
                 codes = r.get("codes")
                 clean_recent.append({
-                    "t": int(t),
+                    "t": ts,
                     "action": str(r.get("action") or "")[:20],
-                    "codes": [str(c)[:40] for c in codes if isinstance(c, str)] if isinstance(codes, list) else [],
+                    "codes": [str(c)[:40] for c in codes[:20] if isinstance(c, str)] if isinstance(codes, list) else [],
                     "before": str(r.get("before") or "")[:60],
                     "after": str(r.get("after") or "")[:60],
                 })

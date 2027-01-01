@@ -21,6 +21,7 @@ MAX_MEMBERS = 2000
 MAX_LAST_SPEAKERS = 300
 MAX_INJECT_CHARS = 900
 MAX_RECENT_GROUPS = 80
+MAX_GROUPS = 500
 MAX_RECENT_MESSAGES = 30
 RECENT_TEXT_MAX = 120
 RECENT_INJECT_CHARS = 2400
@@ -166,32 +167,42 @@ class RelationsStore:
         uid = _s(raw.get("user_id"))
         if not uid:
             return None
-        m = dict(raw)
-        m["user_id"] = uid
-        m["scope_id"] = _s(raw.get("scope_id"))
-        m["name"] = clean_text(raw.get("name"), 24)
         aliases = raw.get("aliases")
-        m["aliases"] = [a for a in (clean_text(x, ALIAS_MAX) for x in aliases if isinstance(x, str)) if a] if isinstance(aliases, list) else []
+        cleaned_aliases = [
+            a for a in (clean_text(x, ALIAS_MAX) for x in aliases if isinstance(x, str)) if a
+        ] if isinstance(aliases, list) else []
         notes = raw.get("notes")
-        m["notes"] = [n for n in (clean_text(x, 60) for x in notes if isinstance(x, str)) if n] if isinstance(notes, list) else []
-        m["updated"] = cls._as_num(raw.get("updated"))
-        m["first_seen"] = cls._as_num(raw.get("first_seen"))
-        m["last_seen"] = cls._as_num(raw.get("last_seen"))
-        m["msg_count"] = max(0, cls._as_int(raw.get("msg_count")))
+        cleaned_notes = [
+            n for n in (clean_text(x, 60) for x in notes if isinstance(x, str)) if n
+        ] if isinstance(notes, list) else []
+        m = {
+            "user_id": uid,
+            "scope_id": _s(raw.get("scope_id")),
+            "name": clean_text(raw.get("name"), 24),
+            "aliases": cleaned_aliases[:MAX_ALIASES],
+            "notes": cleaned_notes[:MAX_NOTES],
+            "updated": cls._as_num(raw.get("updated")),
+            "first_seen": cls._as_num(raw.get("first_seen")),
+            "last_seen": cls._as_num(raw.get("last_seen")),
+            "msg_count": max(0, cls._as_int(raw.get("msg_count"))),
+        }
         if isinstance(raw.get("title"), str):
-            m["title"] = clean_text(raw.get("title"), 12)
-        elif "title" in m:
-            m.pop("title", None)
+            title = clean_text(raw.get("title"), 12)
+            if title:
+                m["title"] = title
         return m
 
     @classmethod
     def _clean_group(cls, raw: dict) -> dict:
-        g = dict(raw)
-        g["name"] = clean_text(raw.get("name"), 40)
         notes = raw.get("notes")
-        g["notes"] = [clean_text(x, 80) for x in notes if isinstance(x, str) and clean_text(x, 80)] if isinstance(notes, list) else []
-        g["updated"] = cls._as_num(raw.get("updated"))
-        return g
+        cleaned_notes = [
+            clean_text(x, 80) for x in notes if isinstance(x, str) and clean_text(x, 80)
+        ] if isinstance(notes, list) else []
+        return {
+            "name": clean_text(raw.get("name"), 40),
+            "notes": cleaned_notes[:MAX_GROUP_NOTES],
+            "updated": cls._as_num(raw.get("updated")),
+        }
 
     @classmethod
     def _clean_last_speaker(cls, raw: dict) -> dict | None:
@@ -247,13 +258,28 @@ class RelationsStore:
                 if not m["scope_id"]:
                     m["scope_id"] = _s(k).rsplit(":", 1)[0]
                 cleaned_members[str(k)] = m
+            if len(cleaned_members) > MAX_MEMBERS:
+                kept = sorted(
+                    cleaned_members.items(),
+                    key=lambda kv: kv[1].get("updated", 0),
+                    reverse=True,
+                )[:MAX_MEMBERS]
+                cleaned_members = dict(kept)
             self.members = cleaned_members
         groups = data.get("groups")
         if isinstance(groups, dict):
-            self.groups = {
+            cleaned_groups = {
                 str(k): self._clean_group(v) for k, v in groups.items()
                 if isinstance(v, dict)
             }
+            if len(cleaned_groups) > MAX_GROUPS:
+                kept = sorted(
+                    cleaned_groups.items(),
+                    key=lambda kv: kv[1].get("updated", 0),
+                    reverse=True,
+                )[:MAX_GROUPS]
+                cleaned_groups = dict(kept)
+            self.groups = cleaned_groups
         last = data.get("last_speaker")
         if isinstance(last, dict):
             cleaned_last = {}
@@ -263,6 +289,13 @@ class RelationsStore:
                 cur = self._clean_last_speaker(v)
                 if cur is not None:
                     cleaned_last[str(k)] = cur
+            if len(cleaned_last) > MAX_LAST_SPEAKERS:
+                kept = sorted(
+                    cleaned_last.items(),
+                    key=lambda kv: kv[1].get("at", 0),
+                    reverse=True,
+                )[:MAX_LAST_SPEAKERS]
+                cleaned_last = dict(kept)
             self.last_speaker = cleaned_last
         recent = data.get("recent")
         if isinstance(recent, dict):
@@ -284,15 +317,23 @@ class RelationsStore:
                         "kind": clean_text(row.get("kind") or "text", 8) or "text",
                         "ts": self._as_int(row.get("ts")),
                     })
-                if rows:
-                    cleaned[_s(gid)] = rows
+                gid_key = _s(gid)
+                if rows and gid_key:
+                    cleaned[gid_key] = rows
+            if len(cleaned) > MAX_RECENT_GROUPS:
+                kept = sorted(
+                    cleaned.items(),
+                    key=lambda kv: kv[1][-1].get("ts", 0) if kv[1] else 0,
+                    reverse=True,
+                )[:MAX_RECENT_GROUPS]
+                cleaned = dict(kept)
             self.recent = cleaned
         stats = data.get("stats")
         if isinstance(stats, dict):
             for k in list(self.stats):
                 val = stats.get(k)
                 if isinstance(val, int) and not isinstance(val, bool):
-                    self.stats[k] = val
+                    self.stats[k] = max(0, val)
 
     # ------------------------------------------------------------------ keys
 
@@ -319,6 +360,31 @@ class RelationsStore:
 
     # ------------------------------------------------------------------ members / names
 
+    def _evict_members_for_new(self) -> None:
+        if len(self.members) >= MAX_MEMBERS:
+            # 淘汰最久没更新的 50 个成员（有备注的也按时间淘汰，防止无限膨胀）
+            oldest = sorted(
+                self.members.items(),
+                key=lambda kv: kv[1].get("updated", 0) if isinstance(kv[1], dict) else 0,
+            )[:50]
+            for old_key, _ in oldest:
+                self.members.pop(old_key, None)
+
+    @staticmethod
+    def _new_member(scope_id: str, user_id: str, name: str = "") -> dict:
+        now = time.time()
+        return {
+            "user_id": user_id,
+            "scope_id": scope_id,
+            "name": name,
+            "aliases": [],
+            "notes": [],
+            "updated": now,
+            "first_seen": now,
+            "last_seen": 0.0,
+            "msg_count": 0,
+        }
+
     def remember_member(self, scope_id, user_id, name: str, *, group_name: str = "", title: str = "") -> dict:
         scope_id, user_id = _s(scope_id), _s(user_id)
         if not scope_id or not user_id:
@@ -326,22 +392,8 @@ class RelationsStore:
         key = self.member_key(scope_id, user_id)
         member = self.members.get(key)
         if member is None:
-            if len(self.members) >= MAX_MEMBERS:
-                # 淘汰最久没更新的 50 个普通成员（有备注的也按时间淘汰，防止无限膨胀）
-                oldest = sorted(self.members.items(), key=lambda kv: kv[1].get("updated", 0))[:50]
-                for old_key, _ in oldest:
-                    self.members.pop(old_key, None)
-            member = {
-                "user_id": user_id,
-                "scope_id": scope_id,
-                "name": "",
-                "aliases": [],
-                "notes": [],
-                "updated": 0.0,
-                "first_seen": time.time(),
-                "last_seen": 0.0,
-                "msg_count": 0,
-            }
+            self._evict_members_for_new()
+            member = self._new_member(scope_id, user_id)
             self.members[key] = member
         clean_name = clean_text(name, 24)
         if clean_name and clean_name != member.get("name"):
@@ -409,7 +461,7 @@ class RelationsStore:
             oldest = sorted(
                 self.recent.items(),
                 key=lambda kv: kv[1][-1].get("ts", 0) if kv[1] else 0,
-            )[: max(1, len(self.recent) - MAX_RECENT_GROUPS + 1)]
+            )[: len(self.recent) - MAX_RECENT_GROUPS]
             for old_gid, _ in oldest:
                 self.recent.pop(old_gid, None)
         self.stats["recent_recorded"] = self.stats.get("recent_recorded", 0) + 1
@@ -449,25 +501,20 @@ class RelationsStore:
         return self.members.get(self.member_key(scope_id, user_id))
 
     def _ensure_member(self, scope_id, user_id, fallback_name: str = "") -> dict:
+        scope_id, user_id = _s(scope_id), _s(user_id)
         member = self.get_member(scope_id, user_id)
         if member is None:
             # 命令/工具先于普通消息到达时，用最近说话人名字兜底，否则叫「群友XXXX」
             name = fallback_name
-            skey = self.skey_for(scope_id, not str(scope_id).startswith("person_"))
+            skey = self.skey_for(scope_id, not scope_id.startswith("person_"))
             cur = self.last_speaker.get(skey) or {}
             if not name and str(cur.get("user_id")) == str(user_id):
                 name = str(cur.get("name") or "")
             if not name:
-                prefix = "群友" if not str(scope_id).startswith("person_") else "朋友"
+                prefix = "群友" if not scope_id.startswith("person_") else "朋友"
                 name = f"{prefix}{_tail(str(user_id))}"
-            member = {
-                "user_id": str(user_id),
-                "scope_id": str(scope_id),
-                "name": clean_text(name, 24),
-                "aliases": [],
-                "notes": [],
-                "updated": time.time(),
-            }
+            self._evict_members_for_new()
+            member = self._new_member(scope_id, user_id, clean_text(name, 24))
             self.members[self.member_key(scope_id, user_id)] = member
         return member
 
@@ -493,6 +540,13 @@ class RelationsStore:
         gid = _s(group_id)
         g = self.groups.get(gid)
         if g is None:
+            if len(self.groups) >= MAX_GROUPS:
+                oldest = sorted(
+                    self.groups.items(),
+                    key=lambda kv: kv[1].get("updated", 0) if isinstance(kv[1], dict) else 0,
+                )[:50]
+                for old_gid, _ in oldest:
+                    self.groups.pop(old_gid, None)
             g = {"name": "", "notes": [], "updated": time.time()}
             self.groups[gid] = g
         clean = clean_text(name, 40)
@@ -590,7 +644,9 @@ class RelationsStore:
         scope_id = _s(scope_id)
         # 私聊的 skey 就是 person_<uid>；群聊才是 group_<gid>，不能把 person_ 再包一层。
         skey = scope_id if scope_id.startswith("person_") else f"group_{scope_id}"
-        self.last_speaker.pop(skey, None)
+        cur = self.last_speaker.get(skey) or {}
+        if _s(cur.get("user_id")) == _s(user_id):
+            self.last_speaker.pop(skey, None)
         return True
 
     def add_group_note(self, group_id, note: str) -> tuple[bool, str]:

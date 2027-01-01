@@ -1,7 +1,7 @@
 # BigRobot Relations · 群友印象
 
 给机器人补一层「认得人」的轻记忆：知道现在说话的是谁、叫什么、外号是什么、以前自己说过什么长期偏好。
-插件版本 `0.0.13`（配置解析独立在 `bigrobot_relations_core/config.py`）。
+插件版本 `0.0.14`（配置解析独立在 `bigrobot_relations_core/config.py`）。
 
 ## 为什么需要它
 
@@ -97,7 +97,7 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 
 ```bash
 cd bigrobot-relations
-python3 -m pytest tests -q   # 43 passed
+python3 -m pytest tests -q   # 73 passed
 ruff check --select F,E9,B .
 lbp build
 ```
@@ -124,6 +124,7 @@ bigrobot-relations/
 
 ## 更新记录
 
+- **0.0.14**：成员/群/最后发言人/最近群聊持久化加载按白名单重建并截断（成员 2000、群 500、最后发言人 300、最近群聊 80，备注/外号限额），`_ensure_member` 与 `remember_member` 共用 2000 成员淘汰，`_ensure_group` 群数封顶，最近群聊超限修复 off-by-one 不再一次删两个群，`forget_member` 只清掉确实指向目标用户的 `last_speaker`；OneBot 主机名校验拒绝反斜杠/控制字符/%/坏括号并支持合法 IPv6，请求改用禁用代理与禁止重定向的 opener，防止 Bearer token 被重定向或环境代理带出；新增 30 项加固/本地 HTTP 安全单测，测试 43 → 73 passed。
 - **0.0.13**：删除未用的 `_SET_OK` 常量与 `search_memories` 内部分词打分函数未用参数，保持召回行为不变；测试 43 passed。
 - **0.0.12**：印象库加载清洗畸形成员/群备注/最近消息/最后发言人字段（非数字时间、错误容器类型不再崩溃）；群历史格式化容忍畸形 OneBot `time`/`sender`/`data`；`_resolve_onebot_http` 跳过非对象配置与非法 `network` 结构（测试 43 passed）。
 - **0.0.11**：OneBot HTTP 配置解析补边界校验：IPv6 主机自动加 `[]`，越界端口（`<=0` 或 `>65535`）和含 `/ ? # @`/空白的主机项直接跳过并尝试下一个可用配置（测试 41 passed）。
