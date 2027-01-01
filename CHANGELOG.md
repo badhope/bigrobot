@@ -4,6 +4,12 @@ BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，�
 
 ## 2027-01-01
 
+### README 视觉化改版（小 logo / 架构图 / 徽章 / 精简文字）
+
+- 顶部改用独立的 96×96 `brand/bigrobot-logo-96.png` 纯 Markdown 图片，不再依赖宽高属性，在 GitHub / Gitee / GitCode 与移动端都稳定显示为小 logo，而不是整张大图；新增 4 枚本地 SVG 徽章（LangBot 4.12+ / 7 plugins / pytest 543 passed / Apache-2.0）。
+- 新增 `docs/diagrams/` 三套中英文图表（`architecture` 架构总览、`pipeline` 群消息链路、`security` 四道安全边界与客户端边界，各 1120px 逻辑宽 @1.5x PNG），用 Signal Desk 配色与宋体/等宽字体统一视觉。
+- 中英文 README 改为图优先结构：架构/链路/安全/界面截图在前，插件、客户端、验证结果压缩为短表与代码块；长更新记录移出 README，仅保留在 CHANGELOG。
+
 ### 第 19 轮：深度检查与全面加固（插件状态/审批/安全链路 + 客户端 IPC/下载/Cookie）
 
 - **actions 0.0.16 → 0.0.17**：脱敏与去 NUL 的字典键统一 `str(k)`，非字符串键不再让审计 canonical JSON 抛 `TypeError`；`import_state` 改为白名单重建审批单并清洗全部字段（字符串截断、`dropped` 最多 50 项、`risk` 只收 0/1/2、`expires_at` 拒绝 bool/非有限/负数、`params` 经 `to_jsonable`+去 NUL），异常 `created_at` 不再让 `pending()` 排序崩溃；`approve()` 外层捕获 `_execute` 异常并落 `action.failed` 审计、置 `failed`、落盘，不再把审批卡死在 `executing`；`is_approver_principal` 拒绝携带 origin 的 `admin@qq:123` 等伪造身份；群名片同步对超长/Unicode 数字 ID 保留字符串，不再 `int()` 崩溃。新增 6 项测试，77 → **83 passed**。
