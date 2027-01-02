@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-relations
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.14
+  version: 0.0.15
   description:
     en_US: 'Peer impression memory for group chats: remembers member nicknames and the current speaker, gives each member a self-managed impression card and alias list, adds remember_peer, recall_memory (keyword recall of peer memories) and fetch_group_history (on-demand up to 100 messages) LLM tools, merges near-duplicate impressions into updates, injects a compact peer-impression block plus up to 30 recent group-chat messages into the tail of the current user message (leaving the system prompt static for prompt caching), and adds a caller-name prefix so the bot can recognise and address people naturally.'
     zh_Hans: '群友印象与认人记忆：自动记群昵称/群名/当前说话人；每个群友可用 /印象 管理自己的印象卡和外号；提供 remember_peer 工具让模型在用户明确要求时落库，提供 recall_memory 工具按关键词召回群友印象，相近印象自动合并更新；提供 fetch_group_history 工具按需拉取当前群最近最多 100 条群聊消息；记录并注入最近 30 条群聊短背景；每轮把群友印象与最近群聊背景注入当前用户消息尾部（不改 system 提示，保 prompt cache），并加群友称呼前缀，让示例角色认得出人、接得上话。'
@@ -23,6 +23,93 @@ spec:
       - storage.plugin
     workspace_operations: []
   config:
+    - name: protocol
+      type: select
+      label:
+        en_US: Chat protocol
+        zh_Hans: 聊天协议
+      description:
+        en_US: 'Which protocol this plugin should use for on-demand group history. auto follows the LangBot bot adapter (recommended). OneBot v11 reads NapCat HTTP history; other protocols fall back to the recent group messages recorded locally by this plugin. Can also be switched at runtime with /印象 协议.'
+        zh_Hans: '插件按哪种协议拉取群聊历史。auto 自动跟随 LangBot 机器人适配器（推荐）：OneBot v11 走 NapCat HTTP 历史，其他协议自动改用本插件本地记录的最近群聊。也可用 /印象 协议 运行时切换。'
+      default: auto
+      required: false
+      options:
+        - name: auto
+          label:
+            en_US: Auto (follow bot adapter)
+            zh_Hans: 自动跟随当前机器人协议（推荐）
+        - name: onebot11
+          label:
+            en_US: OneBot v11 / QQ
+            zh_Hans: OneBot v11 / QQ
+        - name: qqofficial
+          label:
+            en_US: QQ Official API
+            zh_Hans: QQ 官方机器人
+        - name: telegram
+          label:
+            en_US: Telegram
+            zh_Hans: Telegram
+        - name: discord
+          label:
+            en_US: Discord
+            zh_Hans: Discord
+        - name: lark
+          label:
+            en_US: Lark / Feishu
+            zh_Hans: 飞书 / Lark
+        - name: dingtalk
+          label:
+            en_US: DingTalk
+            zh_Hans: 钉钉
+        - name: slack
+          label:
+            en_US: Slack
+            zh_Hans: Slack
+        - name: kook
+          label:
+            en_US: KOOK
+            zh_Hans: KOOK
+        - name: wecom
+          label:
+            en_US: WeCom
+            zh_Hans: 企业微信
+        - name: wecombot
+          label:
+            en_US: WeCom Bot
+            zh_Hans: 企业微信机器人
+        - name: wecomcs
+          label:
+            en_US: WeCom Customer Service
+            zh_Hans: 企业微信客服
+        - name: officialaccount
+          label:
+            en_US: WeChat Official Account
+            zh_Hans: 微信公众号
+        - name: line
+          label:
+            en_US: LINE
+            zh_Hans: LINE
+        - name: whatsapp
+          label:
+            en_US: WhatsApp
+            zh_Hans: WhatsApp
+        - name: zalo
+          label:
+            en_US: Zalo
+            zh_Hans: Zalo
+        - name: http_bot
+          label:
+            en_US: HTTP Bot
+            zh_Hans: HTTP 通用接入
+        - name: websocket
+          label:
+            en_US: WebSocket Chat
+            zh_Hans: WebSocket 聊天
+        - name: web_page_bot
+          label:
+            en_US: Web Page Bot
+            zh_Hans: 网页嵌入机器人
     - name: inject_enabled
       type: boolean
       label:

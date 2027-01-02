@@ -19,7 +19,8 @@ class FetchGroupHistory(Tool):
                     {"ok": False, "error": "只能在群聊里拉取群聊记录"},
                     ensure_ascii=False,
                 )
-            return await self.plugin.fetch_group_history_tool(group_id, count)
+            bot_uuid = str(getattr(session, "bot_uuid", "") or "")
+            return await self.plugin.fetch_group_history_tool(group_id, count, bot_uuid=bot_uuid)
         except Exception as exc:  # noqa: BLE001
             return json.dumps(
                 {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]},

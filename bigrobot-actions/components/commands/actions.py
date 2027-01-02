@@ -277,6 +277,28 @@ class Actions(Command):
             yield CommandReturn(text=self.plugin.format_card_sync(res))
 
         @self.subcommand(
+            name="protocol",
+            help="查看并切换聊天协议（auto / onebot11 / telegram / discord / lark 等 18 种）",
+            usage="actions protocol [auto|协议名|reset]",
+            aliases=["proto", "协议"],
+        )
+        async def protocol_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            if context.privilege < 2:
+                yield CommandReturn(text=_ADMIN_ONLY)
+                return
+            await self.plugin.ensure_ready()
+            args = list(context.crt_params or [])
+            bot_uuid = _session_bot_uuid(context)
+            if not args or str(args[0]).lower() in ("status", "show", "list", "ls", "查看"):
+                yield CommandReturn(text=await self.plugin.protocol_status_text(bot_uuid))
+                return
+            ok, msg = await self.plugin.set_protocol_override(str(args[0]))
+            if not ok:
+                yield CommandReturn(text=msg)
+                return
+            yield CommandReturn(text=msg + "\n" + await self.plugin.protocol_status_text(bot_uuid))
+
+        @self.subcommand(
             name="whoami",
             help="查看自己的账号 ID 与权限档位（用于配置 authorized_qq）",
             usage="actions whoami",

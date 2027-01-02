@@ -1,28 +1,80 @@
-"""QQ 群名片同步：通过 aiocqhttp 适配器的平台 API 批量设置机器人群名片。
+"""群名片同步：通过 OneBot v11（aiocqhttp / onebot-v11）适配器批量设置机器人群名片。
 
 不重启 NapCat、不修改 onebot11 配置；只调用适配器已声明的 get_login_info /
-get_group_list / set_group_card。供插件启动时自动同步一次，也可由管理员
-`/actions sync-cards [名字]` 手动重跑（例如新加群后）。
+get_group_list / set_group_card。默认 auto 自动识别 OneBot v11 机器人；其他协议
+不支持群名片同步时返回 skipped 结果，不反复重试也不抛错。供插件启动时自动同步一次，
+也可由管理员 `/actions sync-cards [名字]` 手动重跑（例如新加群后）。
 """
 from __future__ import annotations
 
 import typing
 
+from .protocols import load_protocol_mode, protocol_from_adapter, resolve_protocol, spec_for
+
+
+def is_onebot_adapter(adapter: typing.Any) -> bool:
+    """LangBot 适配器名是否属于 OneBot v11（兼容 aiocqhttp / onebot-v11 / *-eba / *-omni）。"""
+    return protocol_from_adapter(adapter) == "onebot11"
+
 
 def pick_qq_bot(bots: list[dict] | None, preferred: str = "") -> str:
-    """从 get_bots() 的字典列表里挑出 aiocqhttp 适配器的机器人 UUID。"""
+    """从 get_bots() 的字典列表里挑出 OneBot v11 适配器的机器人 UUID。"""
     items = [b for b in (bots or []) if isinstance(b, dict)]
     if preferred:
         for b in items:
-            if str(b.get("uuid", "")) == str(preferred) and b.get("adapter") == "aiocqhttp":
+            if str(b.get("uuid", "")) == str(preferred) and is_onebot_adapter(b.get("adapter")):
                 return str(preferred)
     for b in items:
-        if b.get("adapter") == "aiocqhttp" and b.get("enable", True):
+        if is_onebot_adapter(b.get("adapter")) and b.get("enable", True):
             return str(b.get("uuid", ""))
     for b in items:
-        if b.get("adapter") == "aiocqhttp":
+        if is_onebot_adapter(b.get("adapter")):
             return str(b.get("uuid", ""))
     return ""
+
+
+def pick_onebot_bot(bots: list[dict] | None, preferred: str = "", protocol_mode: str = "auto") -> str:
+    """按协议模式挑群名片同步用的机器人。
+
+    - auto：只挑 LangBot 明确声明为 OneBot v11 的机器人；
+    - onebot11：强制 OneBot 模式，优先匹配 OneBot 适配器，没有时退化到指定/第一个启用机器人
+      （兼容 adapter 名不在 LangBot 内置列表里的自定义 OneBot 桥接）。
+    - 其他显式协议：返回空串（由调用方给出 skipped 结果）。
+    """
+    mode = load_protocol_mode(protocol_mode, "auto")
+    items = [b for b in (bots or []) if isinstance(b, dict)]
+    if mode not in ("auto", "onebot11"):
+        return ""
+    if mode == "auto":
+        return pick_qq_bot(items, preferred)
+    picked = pick_qq_bot(items, preferred)
+    if picked:
+        return picked
+    if preferred:
+        for b in items:
+            if str(b.get("uuid", "")) == str(preferred):
+                return str(preferred)
+    for b in items:
+        if b.get("enable", True) and str(b.get("uuid", "") or ""):
+            return str(b.get("uuid", ""))
+    for b in items:
+        if str(b.get("uuid", "") or ""):
+            return str(b.get("uuid", ""))
+    return ""
+
+
+def _skipped_result(card: str, mode: str, label: str, reason: str) -> dict:
+    return {
+        "card": card,
+        "protocol": mode,
+        "protocol_label": label,
+        "skipped": True,
+        "reason": reason,
+        "total": 0,
+        "ok": 0,
+        "failed": 0,
+        "failures": [],
+    }
 
 
 def normalize_group_ids(raw: typing.Any) -> list[str]:
@@ -84,16 +136,38 @@ def _onebot_id(value: str) -> int | str:
 
 
 async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name: str,
-                           preferred_bot: str = "") -> dict:
+                           preferred_bot: str = "", protocol_mode: str = "auto") -> dict:
     """给所有群设置机器人群名片。
 
     call_platform_api 签名：async (bot_uuid, action, params) -> Any。
-    返回 {"card","total","ok","failed","failures":[...]}，不打印 token 或配置。
+    返回 {"card","total","ok","failed","failures":[...]}；协议不支持时带 skipped=True。
+    不打印 token 或配置。
     """
     card = str(card_name or "").strip() or "BigRobot"
-    qq_uuid = pick_qq_bot(bots, preferred_bot)
+    mode = load_protocol_mode(protocol_mode, "auto")
+    if mode not in ("auto", "onebot11"):
+        spec = spec_for(mode)
+        label = spec.label if spec else mode
+        return _skipped_result(
+            card, mode, label,
+            f"当前协议「{label}」不支持群名片同步（仅 OneBot v11 支持）",
+        )
+    qq_uuid = pick_onebot_bot(bots, preferred_bot, mode)
     if not qq_uuid:
-        raise RuntimeError("没有找到启用中的 aiocqhttp 机器人")
+        if mode == "onebot11":
+            raise RuntimeError("没有找到可用于群名片同步的机器人")
+        adapters = sorted({str(b.get("adapter") or "未知") for b in (bots or []) if isinstance(b, dict)})
+        labels: list[str] = []
+        for adapter in adapters:
+            resolved = resolve_protocol("auto", adapter)
+            label = resolved.label if resolved.detected else adapter
+            if label not in labels:
+                labels.append(label)
+        seen = "、".join(labels) if labels else "无"
+        return _skipped_result(
+            card, "auto", "未检测到 OneBot v11",
+            f"没有找到启用中的 OneBot v11 机器人（检测到：{seen}）；仅 OneBot v11 支持群名片同步",
+        )
 
     login_raw = await call_platform_api(
         qq_uuid, "call_platform_api", {"action": "get_login_info", "params": {}}
@@ -106,6 +180,8 @@ async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name
     group_ids = normalize_group_ids(groups_raw)
     result: dict[str, typing.Any] = {
         "card": card,
+        "protocol": "onebot11",
+        "protocol_label": resolve_protocol("onebot11").label,
         "total": len(group_ids),
         "ok": 0,
         "failed": 0,
@@ -161,6 +237,9 @@ async def sync_group_cards(call_platform_api, bots: list[dict] | None, card_name
 def format_sync_result(res: dict) -> str:
     if not isinstance(res, dict):
         res = {}
+    if res.get("skipped"):
+        reason = str(res.get("reason") or "当前协议不支持群名片同步").strip()
+        return f"群名片同步：{res.get('card') or 'BigRobot'}，已跳过：{reason}。"
     text = (
         f"群名片同步：{res.get('card', 'BigRobot')}，"
         f"共 {res.get('total', 0)} 个群，成功 {res.get('ok', 0)}，失败 {res.get('failed', 0)}。"

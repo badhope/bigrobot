@@ -1,8 +1,9 @@
 """BigRobot Actions —— 从 BigRobot（badhope/bigrobot）移植的「动作风险分级 + 审批 + 审计」插件。
 
 三件事：
-1. 动作注册表 + 参数白名单：把 LangBot 4.12 aiocqhttp 适配器实际支持的平台 API 整理成 31 个动作，
-   按 L0 只读 / L1 可逆写 / L2 破坏性 分级；
+1. 动作注册表 + 参数白名单：把 LangBot 4.12 适配器实际支持的平台 API 整理成 31 个动作，
+   按 L0 只读 / L1 可逆写 / L2 破坏性 分级；支持 18 种 LangBot 协议，auto 跟随当前机器人，
+   也可在配置或 /actions protocol 里切换（OneBot 专有动作与群名片同步仅在 OneBot v11 生效）；
 2. 授权与审批：Agent 工具调用按「部署档位 × 触发者」判定；L2 动作永远进审批单，管理员
    `/actions approve <id>` 后才会一次性执行；
 3. 审计哈希链：每次请求、拒绝、执行、批准、失败都写入 sha256 链式审计（存插件 KV），
@@ -31,6 +32,13 @@ from bigrobot_actions_core.authz import (
     policy_from_config,
 )
 from bigrobot_actions_core.executor import PlatformExecutor
+from bigrobot_actions_core.protocols import (
+    ResolvedProtocol,
+    protocol_catalog_text,
+    protocol_from_user,
+    protocol_mode_label,
+    resolve_protocol,
+)
 from bigrobot_actions_core.group_card import (
     format_sync_result,
     sync_group_cards as sync_group_cards_api,
@@ -47,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_actions_state_v1"
 CARD_SYNC_KEY = "bigrobot_actions_card_sync_v1"
+PROTOCOL_KEY = "bigrobot_actions_protocol_v1"
 
 
 def _safe_nonneg_int(value, default: int = 0) -> int:
@@ -96,6 +105,9 @@ class BigRobotActionsPlugin(BasePlugin):
         self._card_sync_lock = asyncio.Lock()
         self._card_sync_state: dict = {}
         self._card_sync_task = None
+        self.protocol_mode = "auto"
+        self.protocol_override = ""
+        self._protocol_loaded = False
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -113,6 +125,11 @@ class BigRobotActionsPlugin(BasePlugin):
         self.service.audit.trim()
         self.auto_sync_group_card = cfg.auto_sync_group_card
         self.group_card_name = cfg.group_card_name
+        prev_protocol = getattr(self, "protocol_mode", "auto")
+        self.protocol_mode = cfg.protocol
+        # 协议配置从非 OneBot 切回 OneBot 时，之前“跳过”的群名片同步应允许重试
+        if prev_protocol != self.protocol_mode and isinstance(self._card_sync_state, dict)                 and self._card_sync_state.get("skipped"):
+            self._card_sync_state = {}
 
     async def ensure_ready(self) -> None:
         self.sync_config()
@@ -120,8 +137,15 @@ class BigRobotActionsPlugin(BasePlugin):
             self._state_loaded = True
             await self.load_state()
             await self._load_card_sync_state()
+        if not self._protocol_loaded:
+            self._protocol_loaded = True
+            await self._load_protocol_override()
         # 每次刷新执行器：宿主代理对象/测试替身可能被替换
-        self.service.executor = PlatformExecutor(self.call_platform_api, self.send_message)
+        self.service.executor = PlatformExecutor(
+            self.call_platform_api,
+            self.send_message,
+            protocol_resolver=self._resolve_bot_protocol,
+        )
 
     # ------------------------------------------------------------------ storage
 
@@ -159,10 +183,83 @@ class BigRobotActionsPlugin(BasePlugin):
         if isinstance(data, dict):
             self._card_sync_state = data
 
+    async def _load_protocol_override(self) -> None:
+        try:
+            raw = await self.get_plugin_storage(PROTOCOL_KEY)
+        except Exception:
+            return
+        if not raw:
+            return
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        except Exception:
+            return
+        parsed = protocol_from_user(text)
+        if parsed is not None:
+            self.protocol_override = parsed
+
+    def effective_protocol_mode(self) -> str:
+        return self.protocol_override or self.protocol_mode
+
+    async def set_protocol_override(self, value: str) -> tuple[bool, str]:
+        """管理员运行时切换协议：auto / 协议 key / 别名；reset 清除覆盖回到配置值。"""
+        raw = str(value or "").strip()
+        if raw.lower() in ("reset", "clear", "清除", "默认", "恢复"):
+            self.protocol_override = ""
+        else:
+            parsed = protocol_from_user(raw)
+            if parsed is None:
+                return False, f"不认识的协议：{raw}（可用 /actions protocol 查看列表）"
+            self.protocol_override = parsed
+        try:
+            await self.set_plugin_storage(PROTOCOL_KEY, self.protocol_override.encode("utf-8"))
+        except Exception as e:
+            logger.info("bigrobot-actions: protocol override not persisted: %s", e)
+        # 切到 OneBot 后应能重新尝试群名片同步；清掉之前因协议不支持留下的 skipped 状态
+        if isinstance(self._card_sync_state, dict) and self._card_sync_state.get("skipped"):
+            self._card_sync_state = {}
+            try:
+                await self.set_plugin_storage(CARD_SYNC_KEY, b"{}")
+            except Exception as e:
+                logger.info("bigrobot-actions: reset skipped card-sync state failed: %s", e)
+        if self.protocol_override:
+            return True, f"已切换本插件协议为 {protocol_mode_label(self.protocol_override)}。"
+        return True, f"已清除运行时协议覆盖，回到插件配置：{protocol_mode_label(self.protocol_mode)}。"
+
+    async def _resolve_bot_protocol(self, bot_uuid: str) -> ResolvedProtocol:
+        adapter = ""
+        try:
+            for b in await self.get_bots():
+                if isinstance(b, dict) and str(b.get("uuid", "")) == str(bot_uuid):
+                    adapter = str(b.get("adapter") or "")
+                    break
+        except Exception:
+            pass
+        return resolve_protocol(self.effective_protocol_mode(), adapter)
+
+    async def protocol_status_text(self, bot_uuid: str = "") -> str:
+        detected: list[tuple[str, str]] = []
+        adapter = ""
+        try:
+            for b in await self.get_bots():
+                if not isinstance(b, dict):
+                    continue
+                uid = str(b.get("uuid", "") or "")
+                ad = str(b.get("adapter") or "")
+                detected.append((uid, ad))
+                if str(bot_uuid) and uid == str(bot_uuid):
+                    adapter = ad
+        except Exception:
+            pass
+        current = resolve_protocol(self.effective_protocol_mode(), adapter)
+        return protocol_catalog_text(self.protocol_mode, self.protocol_override, current, detected)
+
     def _card_sync_done(self) -> bool:
         st = self._card_sync_state
         if str(st.get("card", "")) != self.group_card_name:
             return False
+        if st.get("skipped") is True:
+            return _safe_nonneg_int(st.get("at")) > 0
         # 做过一轮且在至少一个群生效即算完成。个别群是普通成员改不了名片，
         # 以前 failed>0 会被当成没做过，导致每条群消息都全量 set_group_card 一遍，
         # 对 QQ 来说就是一串明显的机械 API 痕迹。失败群留给管理员手动重跑。
@@ -193,7 +290,12 @@ class BigRobotActionsPlugin(BasePlugin):
         name = str(card_name or self.group_card_name or "BigRobot").strip() or "BigRobot"
         async with self._card_sync_lock:
             bots = await self.get_bots()
-            res = await sync_group_cards_api(self.call_platform_api, bots, name)
+            res = await sync_group_cards_api(
+                self.call_platform_api,
+                bots,
+                name,
+                protocol_mode=self.effective_protocol_mode(),
+            )
             res["at"] = int(time.time())
             self._card_sync_state = res
             try:
@@ -267,6 +369,10 @@ class BigRobotActionsPlugin(BasePlugin):
             f"；T1 白名单：{', '.join(sorted(policy.t1_allowlist)) or '无'}"
         )
         lines.append(f"· LLM 工具入口：{'开' if self.tool_enabled else '关'}")
+        mode_line = protocol_mode_label(self.protocol_mode)
+        if self.protocol_override:
+            mode_line += f"；运行时覆盖：{protocol_mode_label(self.protocol_override)}"
+        lines.append(f"· 协议：{mode_line}")
         st = self._card_sync_state
         if st:
             lines.append(f"· {self.format_card_sync(st).replace(chr(10), ' ')}")

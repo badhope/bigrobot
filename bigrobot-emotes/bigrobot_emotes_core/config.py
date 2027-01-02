@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from .protocols import load_protocol_mode
+
 _TRUE = ("1", "true", "yes", "on")
 _FALSE = ("0", "false", "no", "off", "")
 
@@ -65,6 +67,7 @@ class EmotesConfig:
     auto_laugh_prob: float = 0.28
     emote_dir: str = ""
     max_emotes: int = 120
+    protocol: str = "auto"
 
 
 def load_config(raw) -> EmotesConfig:
@@ -81,4 +84,5 @@ def load_config(raw) -> EmotesConfig:
         auto_laugh_prob=as_float(cfg.get("auto_laugh_prob"), 0.28, 0.0, 1.0),
         emote_dir=str(cfg.get("emote_dir") or "").strip(),
         max_emotes=as_int(cfg.get("max_emotes"), 120, 1, 300),
+        protocol=load_protocol_mode(cfg.get("protocol"), "auto"),
     )

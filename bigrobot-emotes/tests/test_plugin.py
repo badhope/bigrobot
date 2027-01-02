@@ -301,10 +301,10 @@ def test_search_tool_disabled_and_bad_params():
 def test_command_registry_and_admin_gate():
     plugin, _ = _make()
     cmd = _cmd(plugin)
-    assert set(cmd.registered_subcommands) == {"", "status", "list", "search", "add", "del", "test", "reload"}
+    assert set(cmd.registered_subcommands) == {"", "status", "list", "search", "add", "del", "test", "reload", "protocol"}
     for name, args in [
         ("", []), ("status", []), ("list", []), ("search", ["猫"]), ("add", ["猫", "https://a/1.png"]),
-        ("del", ["1"]), ("test", ["猫"]), ("reload", []),
+        ("del", ["1"]), ("test", ["猫"]), ("reload", []), ("protocol", []),
     ]:
         assert "管理员" in _cmd_run(cmd, name, args, privilege=1), name
     assert len(plugin.library) == 0
@@ -476,4 +476,5 @@ def test_config_module_and_manifest_defaults_match():
         "auto_laugh_prob": base.auto_laugh_prob,
         "emote_dir": base.emote_dir,
         "max_emotes": base.max_emotes,
+        "protocol": base.protocol,
     }

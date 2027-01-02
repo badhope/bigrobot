@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from .history import HISTORY_LIMIT_MAX
+from .protocols import load_protocol_mode
 from .store import MAX_INJECT_CHARS, MAX_NOTES, MAX_RECENT_MESSAGES
 
 _TRUE = ("1", "true", "yes", "on")
@@ -59,6 +60,7 @@ class RelationsConfig:
     history_fetch_enabled: bool = True
     history_fetch_max_messages: int = HISTORY_LIMIT_MAX
     onebot_config_dir: str = ""
+    protocol: str = "auto"
     bot_ids: frozenset[str] = field(default_factory=lambda: frozenset({_DEFAULT_BOT_ID}))
 
 
@@ -82,5 +84,6 @@ def load_config(raw, env_onebot_dir: str = "") -> RelationsConfig:
             cfg.get("history_fetch_max_messages"), HISTORY_LIMIT_MAX, 1, HISTORY_LIMIT_MAX
         ),
         onebot_config_dir=onebot_dir,
+        protocol=load_protocol_mode(cfg.get("protocol"), "auto"),
         bot_ids=frozenset(bots),
     )

@@ -7,7 +7,9 @@
 1. 自动认人：群消息到来时记下群昵称、群名与当前说话人（不存聊天原文）；
 2. 印象卡：群友可用 /印象 加/外号/删/清空 管理自己的资料，管理员可维护群备注；
 3. 模型工具 remember_peer：用户明确让「记住…」或说出稳定偏好时由模型落库；
-4. PromptPreProcessing 时注入一段紧凑的「群友印象」内部参考，让机器人自然叫出昵称/外号。
+4. PromptPreProcessing 时注入一段紧凑的「群友印象」内部参考，让机器人自然叫出昵称/外号；
+5. 多协议：auto 跟随当前机器人协议；OneBot v11 走 NapCat HTTP 拉群历史，Telegram /
+   Discord / 飞书等协议自动回退到本插件本地记录的最近群聊（/印象 协议 可切换）。
 
 隐私与控制：不保存消息正文；备注禁止手机号/身份证/密码等隐私与提示词注入内容；
 任何群友都能清空自己的印象卡；状态随插件存储持久化，重启不丢。
@@ -36,6 +38,14 @@ from bigrobot_relations_core.history import (
     HISTORY_LIMIT_MAX,
     format_history_messages,
 )
+from bigrobot_relations_core.protocols import (
+    ResolvedProtocol,
+    load_protocol_mode,
+    protocol_catalog_text,
+    protocol_from_user,
+    protocol_mode_label,
+    resolve_protocol,
+)
 from bigrobot_relations_core.store import (
     MAX_INJECT_CHARS,
     MAX_NOTES,
@@ -48,6 +58,7 @@ from bigrobot_relations_core.store import (
 logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_relations_state_v1"
+PROTOCOL_KEY = "bigrobot_relations_protocol_v1"
 RELATIONS_MARKER = "【群友印象｜内部参考"
 
 
@@ -136,6 +147,9 @@ class BigRobotRelationsPlugin(BasePlugin):
         self.history_fetch_max_messages = HISTORY_LIMIT_MAX
         self.onebot_config_dir = os.environ.get("BIGROBOT_ONEBOT_CONFIG_DIR", "").strip()
         self.bot_ids: set[str] = {"1000001"}
+        self.protocol_mode = "auto"
+        self.protocol_override = ""
+        self._protocol_loaded = False
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -167,13 +181,97 @@ class BigRobotRelationsPlugin(BasePlugin):
         self.history_fetch_max_messages = cfg.history_fetch_max_messages
         self.onebot_config_dir = cfg.onebot_config_dir
         self.bot_ids = set(cfg.bot_ids)
+        self.protocol_mode = cfg.protocol
 
     async def ensure_ready(self) -> None:
         self.sync_config()
+        if not self._protocol_loaded:
+            self._protocol_loaded = True
+            await self._load_protocol_override()
         if self._state_loaded:
             return
         self._state_loaded = True
         await self.load_state()
+
+    # ------------------------------------------------------------------ protocol
+
+    async def _load_protocol_override(self) -> None:
+        try:
+            raw = await self.get_plugin_storage(PROTOCOL_KEY)
+        except Exception:
+            return
+        if not raw:
+            return
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        except Exception:
+            return
+        parsed = protocol_from_user(text)
+        if parsed is not None:
+            self.protocol_override = parsed
+
+    def effective_protocol_mode(self) -> str:
+        return self.protocol_override or self.protocol_mode
+
+    async def set_protocol_override(self, value: str) -> tuple[bool, str]:
+        raw = str(value or "").strip()
+        if raw.lower() in ("reset", "clear", "清除", "默认", "恢复"):
+            self.protocol_override = ""
+        else:
+            parsed = protocol_from_user(raw)
+            if parsed is None:
+                return False, f"不认识的协议：{raw}（可用 /印象 协议 查看列表）"
+            self.protocol_override = parsed
+        try:
+            await self.set_plugin_storage(PROTOCOL_KEY, self.protocol_override.encode("utf-8"))
+        except Exception as e:
+            logger.info("bigrobot-relations: protocol override not persisted: %s", e)
+        if self.protocol_override:
+            return True, f"已切换本插件协议为 {protocol_mode_label(self.protocol_override)}。"
+        return True, f"已清除运行时协议覆盖，回到插件配置：{protocol_mode_label(self.protocol_mode)}。"
+
+    async def _adapter_for_bot(self, bot_uuid: str) -> str:
+        if not bot_uuid:
+            return ""
+        try:
+            get_bots = getattr(self, "get_bots", None)
+            if not callable(get_bots):
+                return ""
+            bots = await get_bots()
+        except Exception:
+            return ""
+        for b in bots or []:
+            if isinstance(b, dict) and str(b.get("uuid", "")) == str(bot_uuid):
+                return str(b.get("adapter") or "")
+        return ""
+
+    async def resolve_protocol_for_bot(self, bot_uuid: str = "") -> ResolvedProtocol:
+        mode = self.effective_protocol_mode()
+        if load_protocol_mode(mode, "auto") != "auto":
+            return resolve_protocol(mode, "")
+        adapter = await self._adapter_for_bot(bot_uuid) if bot_uuid else ""
+        return resolve_protocol("auto", adapter)
+
+    async def protocol_status_text(self, bot_uuid: str = "") -> str:
+        detected: list[tuple[str, str]] = []
+        adapter = ""
+        try:
+            get_bots = getattr(self, "get_bots", None)
+            bots = await get_bots() if callable(get_bots) else []
+            for b in bots or []:
+                if not isinstance(b, dict):
+                    continue
+                uid = str(b.get("uuid", "") or "")
+                ad = str(b.get("adapter") or "")
+                detected.append((uid, ad))
+                if str(bot_uuid) and uid == str(bot_uuid):
+                    adapter = ad
+            if not adapter and len(detected) == 1:
+                adapter = detected[0][1]
+        except Exception:
+            pass
+        current = resolve_protocol(self.effective_protocol_mode(), adapter)
+        return protocol_catalog_text(self.protocol_mode, self.protocol_override, current, detected)
 
     # ------------------------------------------------------------------ storage
 
@@ -472,15 +570,38 @@ class BigRobotRelationsPlugin(BasePlugin):
             "messages": "\n".join(lines),
         }
 
-    async def fetch_group_history_tool(self, group_id, count=None) -> str:
+    async def fetch_group_history_tool(self, group_id, count=None, bot_uuid: str = "") -> str:
         self.sync_config()
         if not self.history_fetch_enabled:
             return json.dumps({"ok": False, "error": "按需拉取群聊记录已关闭"}, ensure_ascii=False)
         gid = _s(group_id)
-        if not gid.isdigit():
+        if not gid:
             return json.dumps({"ok": False, "error": "只能在群聊里拉取群消息"}, ensure_ascii=False)
         n = as_int(count, self.history_fetch_max_messages)
         n = max(1, min(self.history_fetch_max_messages, n))
+        resolved = await self.resolve_protocol_for_bot(bot_uuid)
+        transport = "onebot_http" if resolved.is_auto_unknown else resolved.history_transport
+        if transport != "onebot_http":
+            # 非 OneBot 协议没法统一读平台历史：回退到本插件已记录、已脱敏的最近群聊。
+            lines = self.store.recent_history_lines(gid, limit=n)
+            payload = {
+                "ok": True,
+                "protocol": resolved.key,
+                "protocol_label": resolved.label,
+                "source": "local_recent",
+                "group_id": gid,
+                "count": len(lines),
+                "messages": "\n".join(lines),
+                "hint": (
+                    f"当前协议「{resolved.label}」不支持直接拉取平台历史，已改用本插件本地记录的最近群聊"
+                    "（仅保留最近的短摘要，最多 30 条）。"
+                    if lines else
+                    f"当前协议「{resolved.label}」不支持直接拉取平台历史，本地也还没有记录到本群消息。"
+                ),
+            }
+            return json.dumps(payload, ensure_ascii=False)
+        if not gid.isdigit():
+            return json.dumps({"ok": False, "error": "只能在群聊里拉取群消息"}, ensure_ascii=False)
         try:
             result = await asyncio.to_thread(self._fetch_group_history_sync, gid, n)
         except Exception as exc:  # noqa: BLE001
@@ -488,6 +609,9 @@ class BigRobotRelationsPlugin(BasePlugin):
                 {"ok": False, "error": f"拉取群聊记录失败：{str(exc)[:160]}"},
                 ensure_ascii=False,
             )
+        if isinstance(result, dict):
+            result.setdefault("protocol", "onebot11")
+            result.setdefault("source", "onebot_http")
         if not result.get("count"):
             result["hint"] = "最近没有拉到可读的群聊消息（可能都是图片/敏感内容或没有新消息）"
         return json.dumps(result, ensure_ascii=False)
@@ -506,6 +630,9 @@ class BigRobotRelationsPlugin(BasePlugin):
             f"最近群聊背景：{'开' if self.recent_context_enabled else '关'}（最近 {self.recent_context_max_messages} 条）；"
             f"按需拉取历史：{'开' if self.history_fetch_enabled else '关'}（最多 {self.history_fetch_max_messages} 条）；"
             f"同群展示上限：{self.max_other_peers} 人；单条注入上限：{self.max_inject_chars} 字",
+            f"协议：{protocol_mode_label(self.protocol_mode)}"
+            + (f"；运行时覆盖：{protocol_mode_label(self.protocol_override)}" if self.protocol_override else "")
+            + "（OneBot v11 走平台历史，其他协议回退本地最近群聊）",
             "群友命令：/印象、/印象 加 <内容>、/印象 外号 <外号>、/印象 删 <序号>、/印象 清空",
             "群友命令还有：/印象 搜 <关键词>（按关键词召回本群相关印象）",
             "管理员：/印象 名单、/印象 给 <QQ或群昵称> <内容>、/印象 群加 <内容>、/印象 群删 <序号>、/印象 忘 <QQ或群昵称>",

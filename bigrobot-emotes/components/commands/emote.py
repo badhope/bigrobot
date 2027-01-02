@@ -101,6 +101,29 @@ class Emote(Command):
             await self.plugin.ensure_ready()
             yield CommandReturn(text=self.plugin.test_pick(" ".join(args)))
 
+        @self.subcommand(
+            name="protocol",
+            help="查看并切换聊天协议（auto / onebot11 / telegram / discord / lark 等 18 种）",
+            usage="emote protocol [auto|协议名|reset]",
+            aliases=["proto", "协议"],
+        )
+        async def protocol_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            if context.privilege < 2:
+                yield CommandReturn(text=_ADMIN_ONLY)
+                return
+            await self.plugin.ensure_ready()
+            args = list(context.crt_params or [])
+            session = getattr(context, "session", None)
+            bot_uuid = str(getattr(session, "bot_uuid", "") or "") if session is not None else ""
+            if not args or str(args[0]).lower() in ("status", "show", "list", "ls", "查看"):
+                yield CommandReturn(text=await self.plugin.protocol_status_text(bot_uuid))
+                return
+            ok, msg = await self.plugin.set_protocol_override(str(args[0]))
+            if not ok:
+                yield CommandReturn(text=msg)
+                return
+            yield CommandReturn(text=msg + "\n" + await self.plugin.protocol_status_text(bot_uuid))
+
         @self.subcommand(name="reload", help="丢弃内存中的库并从插件存储重新读取", usage="emote reload")
         async def reload_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
             if context.privilege < 2:

@@ -221,6 +221,7 @@ def test_config_module_and_manifest_defaults_match(monkeypatch):
         "history_fetch_max_messages": base.history_fetch_max_messages,
         "bot_qq_ids": "1000001",
         "onebot_config_dir": base.onebot_config_dir,
+        "protocol": base.protocol,
     }
     assert base.bot_ids == frozenset({"1000001"})
 

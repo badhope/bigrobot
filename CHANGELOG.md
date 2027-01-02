@@ -2,6 +2,17 @@
 
 BigRobot 的清理与更新记录。公开仓库采用干净单提交历史，旧项目、旧截图、旧构建包与旧分支不保留。
 
+## 2027-01-02
+
+### 多协议适配与自由切换（actions 0.0.18 / emotes 0.0.15 / relations 0.0.15）
+
+- **统一协议目录**：`actions` / `emotes` / `relations` 各自内置同一份 `protocols.py`（测试校验三份文件逐字节一致），覆盖 LangBot 内置 **18 种适配器**（OneBot v11/aiocqhttp、QQ 官方、Telegram、Discord、飞书/Lark、钉钉、Slack、KOOK、企业微信/机器人/客服、微信公众号、LINE、WhatsApp、Zalo、HTTP 机器人、WebSocket、网页嵌入机器人），兼容新旧 `-eba` / `-omni` 适配器名；`auto` 默认按当前机器人自动识别。
+- **三种切换方式**：LangBot 控制台切换机器人协议（`auto` 自动跟随，支持多机器人分别识别）；三个插件新增「聊天协议」下拉配置 `protocol`（默认 `auto`）；管理员命令 `/actions protocol`、`/emote protocol`、`/印象 协议`（`auto|协议名|reset`，覆盖值持久化到插件存储）。
+- **actions**：OneBot 专有透传动作在非 OneBot 协议下直接返回可读错误，不再把 OneBot 动作名丢给适配器；群名片同步识别 `onebot-v11` / `aiocqhttp` 及其 `-eba` / `-omni` 名称，非 OneBot 协议返回 skipped 且只记录一次不反复重试，显式 `onebot11` 可驱动自定义 OneBot 桥接；`/actions protocol` 可查看 18 种协议能力矩阵。新增 8 项测试，83 → **91 passed**。
+- **emotes**：新增 73 个 QQ 表情的完整 Unicode emoji 回退表；非 OneBot 协议自动把 `Face` 降级为 emoji 文本（图片仍发 `Image` 组件），提示词与状态随协议调整；`/emote protocol` 可切换。新增 7 项测试，64 → **71 passed**。
+- **relations**：OneBot v11 继续走 NapCat HTTP 平台历史；其他协议自动回退到本插件本地记录的最近群聊（最多 30 条、支持任意字符串群 ID，不再强制纯数字群号）；`/印象 协议` 可切换，状态文本显示当前协议。新增 6 项测试，73 → **79 passed**。
+- **文档与验证**：新增 [`docs/protocols.md`](docs/protocols.md)（协议表、切换方式、各插件按协议行为矩阵、自定义适配器说明）；中英文 README 与架构图入口改为多协议说明、、测试徽章（543 → 564 passed）、三个插件 README 与版本同步；7 插件 `pytest` **564 passed**，`ruff F/E9/B` 全过。
+
 ## 2027-01-01
 
 ### README 视觉化改版（小 logo / 架构图 / 徽章 / 精简文字）

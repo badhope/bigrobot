@@ -42,13 +42,15 @@ The console template lives in `frontend-theme/` (`sd-` classes, light/dark token
 | --- | --- |
 | [`persona/`](bigrobot-persona/) | **Persona and quality gate**: persona cards, vision, quality rules, 1–3 rewrite/regenerate rounds and an evaluation harness |
 | [`guard/`](bigrobot-guard/) | **Group guard**: rate limit/busy lock, injection and sensitive input, leak/PII output blocking, human-like pacing, loop guard |
-| [`emotes/`](bigrobot-emotes/) | **Emotes and memes**: QQ faces, sticker library with `[表情包:关键词]`, human-like segmented sending |
-| [`relations/`](bigrobot-relations/) | **Member impressions**: names, nicknames and notes, similar-note merge and keyword recall, recent group context, on-demand history |
-| [`actions/`](bigrobot-actions/) | **Action risk control**: risk tiers, human approvals, hash-chained audit log and offline export verifier |
+| [`emotes/`](bigrobot-emotes/) | **Emotes and memes**: QQ faces, sticker library with `[表情包:关键词]`, human-like segmented sending; 18 protocols with automatic emoji fallback outside OneBot |
+| [`relations/`](bigrobot-relations/) | **Member impressions**: names, nicknames and notes, similar-note merge and keyword recall, recent group context, on-demand history (local fallback outside OneBot) |
+| [`actions/`](bigrobot-actions/) | **Action risk control**: risk tiers, human approvals, hash-chained audit log and offline export verifier; multi-protocol checks and group-card sync |
 | [`tools/`](bigrobot-tools/) | **Daily tools**: time, weather, calculator, unit conversion |
 | [`webguard/`](bigrobot-webguard/) | **Safe fetching**: SSRF-guarded fetch/search (pinned public IPs against DNS rebinding), web/text/PDF/Word extraction |
 
 Config parsing lives in each plugin's `bigrobot_*_core/config.py`, with unit tests keeping defaults aligned with `manifest.yaml`; see each plugin README for options.
+
+**Multi-protocol**: `actions` / `emotes` / `relations` support all 18 built-in LangBot chat protocols. The default `protocol: auto` follows the current bot adapter and switches automatically; you can also switch per plugin in config or via `/actions protocol`, `/emote protocol`, `/印象 协议`. See [`docs/protocols.md`](docs/protocols.md).
 
 ## Quick start
 
@@ -73,16 +75,16 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## Development and verification
 
-| Area | Latest result (2027-01-01) |
+| Area | Latest result (2027-01-02) |
 | --- | --- |
-| Plugins | 7 plugins: `pytest` **543 passed** (persona 95 / guard 115 / actions 83 / emotes 64 / relations 73 / webguard 96 / tools 17); `ruff` and `lbp build` pass |
+| Plugins | 7 plugins: `pytest` **564 passed** (persona 95 / guard 115 / actions 91 / emotes 71 / relations 79 / webguard 96 / tools 17); `ruff` and `lbp build` pass |
 | Desktop | `node --test` **18 passed**; `node --check` passes |
 | Android | `ShellUtilsTest` **71 checks passed** (ECJ); no Android SDK, APK not built |
 | Visuals | Signal Desk light/dark and desktop setup page verified by headless screenshots |
 
 ## Docs and mirrors
 
-- Docs: [中文 README](README.md) · [Changelog](CHANGELOG.md) · [Console theme](frontend-theme/README.md) · [Clients](clients/README.md)
+- Docs: [中文 README](README.md) · [Changelog](CHANGELOG.md) · [Multi-protocol](docs/protocols.md) · [Console theme](frontend-theme/README.md) · [Clients](clients/README.md)
 - Plugins: [persona](bigrobot-persona/README.md) · [guard](bigrobot-guard/README.md) · [emotes](bigrobot-emotes/README.md) · [relations](bigrobot-relations/README.md) · [actions](bigrobot-actions/README.md) · [tools](bigrobot-tools/README.md) · [webguard](bigrobot-webguard/README.md)
 - Brand: logo sources and favicon live in [`brand/`](brand/); ink `#14171B`, paper `#F2F0EA`, signal orange `#EE5A2A`, deep teal `#2A8F7A`; serif headings, monospace labels.
 - Mirrors: [GitHub](https://github.com/badhope/bigrobot) · [Gitee](https://gitee.com/badhope/bigrobot) · [GitCode](https://gitcode.com/badhope/bigrobot)

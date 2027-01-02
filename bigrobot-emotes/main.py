@@ -3,6 +3,7 @@
 三件事：
 1. 表情净化：模型写的 [表情:得意] / [得意] / emoji / markdown 统一翻成 QQ 原生表情组件
    （LangBot `platform_message.Face`）与纯文本，绝不把标记原文或 CQ 码发出去；
+   非 OneBot 协议（Telegram / Discord / 飞书等）自动降级为 Unicode emoji，auto 跟随当前机器人；
 2. 梗图库：[表情包:关键词] 从收藏库里按「原词 > 同义词」匹配挑一张真图（Image 组件），
    没命中就删掉标记、不随机甩图；库存在插件 KV 里，支持 /emote add/del 管理；
 3. 拟人分段：长回复按句子拆成最多 N 条连发（后续气泡在首条之后按间隔补发）。
@@ -10,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -27,10 +29,19 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 from bigrobot_emotes_core.chain import build_chains
 from bigrobot_emotes_core.config import load_config
 from bigrobot_emotes_core.emote_lib import EmoteLib
+from bigrobot_emotes_core.protocols import (
+    ResolvedProtocol,
+    load_protocol_mode,
+    protocol_catalog_text,
+    protocol_from_user,
+    protocol_mode_label,
+    resolve_protocol,
+)
 
 logger = logging.getLogger(__name__)
 
 STATE_KEY = "bigrobot_emotes_state_v1"
+PROTOCOL_KEY = "bigrobot_emotes_protocol_v1"
 DEFAULT_STATS = {"rendered": 0, "faces": 0, "images": 0, "emote_rounds": 0, "split_extra": 0}
 
 
@@ -54,6 +65,9 @@ class BigRobotEmotesPlugin(BasePlugin):
         self.auto_laugh_prob = 0.28
         self.emote_dir = ""
         self._last_queries: dict[str, str] = {}
+        self.protocol_mode = "auto"
+        self.protocol_override = ""
+        self._protocol_loaded = False
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -84,6 +98,7 @@ class BigRobotEmotesPlugin(BasePlugin):
         self.emote_dir = cfg.emote_dir
         self.library.base_dir = self.emote_dir
         self.library.max_items = cfg.max_emotes
+        self.protocol_mode = cfg.protocol
         if len(self.library.items) > cfg.max_emotes:
             self.library.items = self.library.items[-cfg.max_emotes:]
 
@@ -92,6 +107,110 @@ class BigRobotEmotesPlugin(BasePlugin):
         if not self._state_loaded:
             self._state_loaded = True
             await self.load_state()
+        if not self._protocol_loaded:
+            self._protocol_loaded = True
+            await self._load_protocol_override()
+
+    # ------------------------------------------------------------------ protocol
+
+    async def _load_protocol_override(self) -> None:
+        try:
+            raw = await self.get_plugin_storage(PROTOCOL_KEY)
+        except Exception:
+            return
+        if not raw:
+            return
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        except Exception:
+            return
+        parsed = protocol_from_user(text)
+        if parsed is not None:
+            self.protocol_override = parsed
+
+    def effective_protocol_mode(self) -> str:
+        return self.protocol_override or self.protocol_mode
+
+    async def set_protocol_override(self, value: str) -> tuple[bool, str]:
+        raw = str(value or "").strip()
+        if raw.lower() in ("reset", "clear", "清除", "默认", "恢复"):
+            self.protocol_override = ""
+        else:
+            parsed = protocol_from_user(raw)
+            if parsed is None:
+                return False, f"不认识的协议：{raw}（可用 /emote protocol 查看列表）"
+            self.protocol_override = parsed
+        try:
+            await self.set_plugin_storage(PROTOCOL_KEY, self.protocol_override.encode("utf-8"))
+        except Exception as e:
+            logger.info("bigrobot-emotes: protocol override not persisted: %s", e)
+        if self.protocol_override:
+            return True, f"已切换本插件协议为 {protocol_mode_label(self.protocol_override)}。"
+        return True, f"已清除运行时协议覆盖，回到插件配置：{protocol_mode_label(self.protocol_mode)}。"
+
+    async def _adapter_for_bot(self, bot_uuid: str) -> str:
+        if not bot_uuid:
+            return ""
+        try:
+            get_bots = getattr(self, "get_bots", None)
+            if not callable(get_bots):
+                return ""
+            bots = await get_bots()
+        except Exception:
+            return ""
+        for b in bots or []:
+            if isinstance(b, dict) and str(b.get("uuid", "")) == str(bot_uuid):
+                return str(b.get("adapter") or "")
+        return ""
+
+    async def resolve_protocol_for_context(self, event_context=None, event=None) -> ResolvedProtocol:
+        """按运行时覆盖→配置→当前事件 bot 的 adapter 解析实际协议。"""
+        mode = self.effective_protocol_mode()
+        if load_protocol_mode(mode, "auto") != "auto":
+            return resolve_protocol(mode, "")
+        ev = event if event is not None else getattr(event_context, "event", None)
+        bot_uuid = str(getattr(ev, "bot_uuid", "") or "")
+        if not bot_uuid and event_context is not None:
+            get_bu = getattr(event_context, "get_bot_uuid", None)
+            if callable(get_bu):
+                try:
+                    result = get_bu()
+                    if inspect.isawaitable(result):
+                        result = await result
+                    bot_uuid = str(result or "")
+                except Exception:
+                    bot_uuid = ""
+        adapter = await self._adapter_for_bot(bot_uuid) if bot_uuid else ""
+        if not adapter:
+            adapter = str(getattr(ev, "adapter_name", "") or "")
+        return resolve_protocol("auto", adapter)
+
+    @staticmethod
+    def face_mode_for_resolved(resolved: ResolvedProtocol | None) -> str:
+        if resolved is None or resolved.is_auto_unknown:
+            return "face"  # 兼容旧宿主/拿不到机器人信息时保持原行为
+        return "face" if resolved.native_face else "emoji"
+
+    async def protocol_status_text(self, bot_uuid: str = "") -> str:
+        detected: list[tuple[str, str]] = []
+        adapter = ""
+        try:
+            get_bots = getattr(self, "get_bots", None)
+            bots = await get_bots() if callable(get_bots) else []
+            for b in bots or []:
+                if not isinstance(b, dict):
+                    continue
+                uid = str(b.get("uuid", "") or "")
+                ad = str(b.get("adapter") or "")
+                detected.append((uid, ad))
+                if str(bot_uuid) and uid == str(bot_uuid):
+                    adapter = ad
+            if not adapter and len(detected) == 1:
+                adapter = detected[0][1]
+        except Exception:
+            pass
+        current = resolve_protocol(self.effective_protocol_mode(), adapter)
+        return protocol_catalog_text(self.protocol_mode, self.protocol_override, current, detected)
 
     # ------------------------------------------------------------------ storage
 
@@ -136,8 +255,11 @@ class BigRobotEmotesPlugin(BasePlugin):
 
     # ------------------------------------------------------------------ reply pipeline
 
-    def build_reply(self, text: str) -> list:
-        """回复文本 → [MessageChain, ...]；render_enabled 关闭时返回单条纯文本链。"""
+    def build_reply(self, text: str, face_mode: str = "face") -> list:
+        """回复文本 → [MessageChain, ...]；render_enabled 关闭时返回单条纯文本链。
+
+        face_mode="face" 发原生 Face 组件；"emoji" 把表情降级成文字 emoji（跨协议）。
+        """
         if not self.render_enabled:
             plain = (text or "").strip()
             if not plain:
@@ -149,6 +271,7 @@ class BigRobotEmotesPlugin(BasePlugin):
             split=self.split_enabled,
             max_chunk=self.split_max_chars,
             max_parts=self.split_max_parts,
+            face_mode=face_mode,
         )
 
     def record_sent(self, chains: list, original_text: str = "") -> None:
@@ -304,16 +427,22 @@ class BigRobotEmotesPlugin(BasePlugin):
             return out
         return out.rstrip() + " [表情包:捧腹大笑]"
 
-    def preprocess_hint(self) -> str:
+    def preprocess_hint(self, resolved: ResolvedProtocol | None = None) -> str:
         """给 PromptPreProcessing 用：告诉模型可用的表情标记语法，并鼓励高频使用大笑表情包。"""
         core_count = sum(
             1 for it in self.library.items
             if "捧腹大笑" in str(self.library.label(it))
             or "捧腹大笑" in str(self.library.tags.get(str(it.get("data") or "")) or "")
         )
+        if resolved is not None and not resolved.is_auto_unknown and not resolved.native_face:
+            face_note = (
+                f"当前协议「{resolved.label}」不支持 QQ 小黄脸组件，系统会自动把表情转成 Unicode emoji（不会发原始标记）；"
+            )
+        else:
+            face_note = "系统会自动换成 QQ 表情；"
         return (
             "\n\n【表情与梗图】回复里可以用 `[表情:名字]` 插入 QQ 原生小黄脸（如 [表情:得意]、[表情:吃瓜]、"
-            "[表情:让我想想]），或直接写 emoji，系统会自动换成 QQ 表情；"
+            "[表情:让我想想]），或直接写 emoji，" + face_note +
             f"收藏库里有 {self.library.stats()['total']} 张可发送的梗图（其中大笑/捧腹系列 {core_count} 张），"
             "可用 [表情包:关键词] 让系统挑一张发。"
             "\n【捧腹大笑表情包·招牌反应】群里闲聊、接梗、被逗笑、吐槽、损人、吹牛收尾、看乐子时，"
@@ -330,8 +459,12 @@ class BigRobotEmotesPlugin(BasePlugin):
 
     def status_text(self) -> str:
         st = self.library.stats()
+        mode_line = protocol_mode_label(self.protocol_mode)
+        if self.protocol_override:
+            mode_line += f"；运行时覆盖：{protocol_mode_label(self.protocol_override)}"
         lines = [
             "表情与梗图（BigRobot Emotes）状态",
+            f"· 协议：{mode_line}（OneBot v11 发原生表情，其他协议自动转 emoji）",
             f"· 渲染开关：{'开' if self.render_enabled else '关'}"
             f"（[表情:名]/emoji → QQ 表情；markdown 净化）；LLM 表情检索工具：{'开' if self.tool_enabled else '关'}",
             f"· 拟人分段：{'开' if self.split_enabled else '关'}"

@@ -1,7 +1,7 @@
 # BigRobot Relations · 群友印象
 
 给机器人补一层「认得人」的轻记忆：知道现在说话的是谁、叫什么、外号是什么、以前自己说过什么长期偏好。
-插件版本 `0.0.14`（配置解析独立在 `bigrobot_relations_core/config.py`）。
+插件版本 `0.0.15`（配置解析独立在 `bigrobot_relations_core/config.py`）。
 
 ## 为什么需要它
 
@@ -36,12 +36,13 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 | `/印象 群加 <内容>` | 加群备注（最多 8 条） |
 | `/印象 群删 <序号>` | 删群备注 |
 | `/印象 忘 <QQ或群昵称>` | 删除某位群友的印象卡 |
+| `/印象 协议 [auto\|协议名\|reset]` | 查看并切换本插件运行时聊天协议（持久化，`reset` 回到配置值） |
 
 ## 模型工具
 
 - `recall_memory`（`components/tools/recall_memory.yaml`）：当有人问「谁喜欢/谁做过…」「之前记过谁」时，用关键词检索**当前群/私聊**里的印象卡、外号与群备注；中文按二元组 + 英文词打分，整串命中加权，最多 8 条，不搜聊天原文。
 - `remember_peer`（`components/tools/remember.yaml`）：用户明确说「记住…」「以后叫我…」或郑重说出稳定偏好时，把一条 `note` / `alias` 记到**当前说话人**名下，不接别人的信息。
-- `fetch_group_history`：用户让看「上面的消息/前面群友说了什么」而 30 条背景不够时，通过 NapCat OneBot HTTP 拉当前群最近最多 100 条，过滤机器人、隐私凭据和敏感内容后再给模型；需要配置 `onebot_config_dir`。
+- `fetch_group_history`：用户让看「上面的消息/前面群友说了什么」而 30 条背景不够时，OneBot v11 协议下通过 NapCat OneBot HTTP 拉当前群最近最多 100 条；其他协议自动回退到本插件本地记录的最近群聊（最多 30 条短摘要，任意群 ID，无需 `onebot_config_dir`）。过滤机器人、隐私凭据和敏感内容后再给模型。
 
 安全约束（确定性过滤，不靠模型自觉）：
 
@@ -81,6 +82,7 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 | `history_fetch_max_messages` | `100` | 单次按需拉取上限（1–100） |
 | `bot_qq_ids` | `1000001` | 机器人自己的 QQ 号（逗号/空格/中文标点分隔），不记入背景/历史；`1000001` 始终兜底在内 |
 | `onebot_config_dir` | 空 | 存放 NapCat `onebot11_*.json` / `onebot11.json` 的目录，用于自动发现 OneBot HTTP 接口；留空则读取环境变量 `BIGROBOT_ONEBOT_CONFIG_DIR`，两者都空时 `fetch_group_history` 返回明确错误 |
+| `protocol` | `auto` | 聊天协议：`auto` 跟随当前机器人；OneBot v11 走平台历史，其他协议自动本地回退，可强制指定 18 种之一（详见 [`docs/protocols.md`](../docs/protocols.md)） |
 
 ## 权限
 
@@ -97,7 +99,7 @@ LangBot 的多轮上下文和 `LongTermMemory` 是**按会话隔离**的：它�
 
 ```bash
 cd bigrobot-relations
-python3 -m pytest tests -q   # 73 passed
+python3 -m pytest tests -q   # 79 passed
 ruff check --select F,E9,B .
 lbp build
 ```
@@ -124,6 +126,7 @@ bigrobot-relations/
 
 ## 更新记录
 
+- **0.0.15**：新增 `protocols.py` 多协议目录、`protocol` 配置与 `/印象 协议` 运行时切换；`fetch_group_history` 在非 OneBot 协议下自动回退到本插件本地最近群聊（任意字符串群 ID 可用，不再要求纯数字）；OneBot 路径与旧行为保持兼容；新增 `test_protocols.py`，测试 73 → 79 passed。
 - **0.0.14**：成员/群/最后发言人/最近群聊持久化加载按白名单重建并截断（成员 2000、群 500、最后发言人 300、最近群聊 80，备注/外号限额），`_ensure_member` 与 `remember_member` 共用 2000 成员淘汰，`_ensure_group` 群数封顶，最近群聊超限修复 off-by-one 不再一次删两个群，`forget_member` 只清掉确实指向目标用户的 `last_speaker`；OneBot 主机名校验拒绝反斜杠/控制字符/%/坏括号并支持合法 IPv6，请求改用禁用代理与禁止重定向的 opener，防止 Bearer token 被重定向或环境代理带出；新增 30 项加固/本地 HTTP 安全单测，测试 43 → 73 passed。
 - **0.0.13**：删除未用的 `_SET_OK` 常量与 `search_memories` 内部分词打分函数未用参数，保持召回行为不变；测试 43 passed。
 - **0.0.12**：印象库加载清洗畸形成员/群备注/最近消息/最后发言人字段（非数字时间、错误容器类型不再崩溃）；群历史格式化容忍畸形 OneBot `time`/`sender`/`data`；`_resolve_onebot_http` 跳过非对象配置与非法 `network` 结构（测试 43 passed）。

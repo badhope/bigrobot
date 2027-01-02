@@ -207,7 +207,7 @@ def test_tool_l2_disabled_by_default():
 def test_command_subcommands_registered():
     cmd = _cmd()
     assert set(cmd.registered_subcommands) == {
-        "", "status", "catalog", "pending", "show", "approve", "deny", "clear", "audit", "run", "sync-cards", "whoami",
+        "", "status", "catalog", "pending", "show", "approve", "deny", "clear", "audit", "run", "sync-cards", "protocol", "whoami",
     }
     assert cmd.registered_subcommands["clear"].aliases == ["denyall", "cancel"]
     assert cmd.registered_subcommands["audit"].aliases == ["log"]
@@ -220,7 +220,7 @@ def test_command_requires_admin_everywhere():
     cmd = _cmd(plugin)
     for name, args in [
         ("", []), ("status", []), ("catalog", []), ("pending", []),
-        ("show", ["x"]), ("approve", ["x"]), ("deny", ["x"]), ("clear", []), ("audit", []), ("run", ["get_group_list"]), ("whoami", []),
+        ("show", ["x"]), ("approve", ["x"]), ("deny", ["x"]), ("clear", []), ("audit", []), ("run", ["get_group_list"]), ("protocol", []), ("whoami", []),
     ]:
         text = _cmd_run(cmd, name, args, privilege=1)
         assert "管理员" in text, name
@@ -446,6 +446,7 @@ def test_config_module_and_manifest_defaults_match():
     assert defaults["max_audit_entries"] == base.max_audit_entries
     assert defaults["auto_sync_group_card"] == base.auto_sync_group_card
     assert defaults["group_card_name"] == base.group_card_name
+    assert defaults["protocol"] == base.protocol == "auto"
     # 策略项由 authz.policy_from_config 解析，默认值同样要与 manifest 对齐
     from bigrobot_actions_core.authz import policy_from_config
     policy = policy_from_config({})

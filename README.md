@@ -42,13 +42,15 @@
 | --- | --- |
 | [`bigrobot-persona/`](bigrobot-persona/) | **角色人设与质量闸门**：角色卡注入、识图、质量规则与 1–3 轮重写/重生成、评测 harness |
 | [`bigrobot-guard/`](bigrobot-guard/) | **群聊护栏**：防刷/忙碌锁、注入与敏感输入、输出泄露与 PII 脱敏、拟人节流、循环护栏 |
-| [`bigrobot-emotes/`](bigrobot-emotes/) | **表情与梗图**：QQ 表情、表情包库与 `[表情包:关键词]`、拟人分段发送 |
-| [`bigrobot-relations/`](bigrobot-relations/) | **群友印象**：认人/外号/备注、相似印象合并与关键词召回、最近群聊背景、按需拉历史 |
-| [`bigrobot-actions/`](bigrobot-actions/) | **动作风控**：风险分级、人工审批、哈希链审计与离线导出校验 |
+| [`bigrobot-emotes/`](bigrobot-emotes/) | **表情与梗图**：QQ 表情、表情包库与 `[表情包:关键词]`、拟人分段发送；18 种协议自动切换（非 OneBot 转 emoji） |
+| [`bigrobot-relations/`](bigrobot-relations/) | **群友印象**：认人/外号/备注、相似印象合并与关键词召回、最近群聊背景、按需拉历史（非 OneBot 本地回退） |
+| [`bigrobot-actions/`](bigrobot-actions/) | **动作风控**：风险分级、人工审批、哈希链审计与离线导出校验；多协议动作校验与群名片同步 |
 | [`bigrobot-tools/`](bigrobot-tools/) | **日常工具**：当前时间、天气、计算、单位换算 |
 | [`bigrobot-webguard/`](bigrobot-webguard/) | **安全抓取**：SSRF 防护（固定公网 IP 防 DNS rebinding）、网页/文本/PDF/Word 读取与搜索 |
 
 配置解析独立在各插件 `bigrobot_*_core/config.py`，默认值与 `manifest.yaml` 有单测对齐；逐项配置见各插件 README。
+
+**多协议**：`actions` / `emotes` / `relations` 支持 LangBot 内置的 18 种聊天协议，默认 `protocol: auto` 跟随当前机器人自动切换；也可在插件配置或 `/actions protocol`、`/emote protocol`、`/印象 协议` 里手动切换，详见 [`docs/protocols.md`](docs/protocols.md)。
 
 ## 快速开始
 
@@ -73,16 +75,16 @@ cd ../bigrobot-guard && python -m pytest tests -q && lbp build
 
 ## 开发与验证
 
-| 范围 | 最新结果（2027-01-01） |
+| 范围 | 最新结果（2027-01-02） |
 | --- | --- |
-| 插件 | 7 个插件：`pytest` **543 passed**（persona 95 / guard 115 / actions 83 / emotes 64 / relations 73 / webguard 96 / tools 17）；`ruff`、`lbp build` 全部通过 |
+| 插件 | 7 个插件：`pytest` **564 passed**（persona 95 / guard 115 / actions 91 / emotes 71 / relations 79 / webguard 96 / tools 17）；`ruff`、`lbp build` 全部通过 |
 | 桌面端 | `node --test` **18 passed**；`node --check` 通过 |
 | Android | `ShellUtilsTest` **71 checks passed**（ECJ）；无 Android SDK，APK 未构建 |
 | 视觉 | Signal Desk 亮/暗主题、桌面设置页无头截图自查通过 |
 
 ## 文档与镜像
 
-- 文档：[English README](README.en.md) · [更新记录](CHANGELOG.md) · [控制台主题](frontend-theme/README.md) · [客户端](clients/README.md)
+- 文档：[English README](README.en.md) · [更新记录](CHANGELOG.md) · [多协议](docs/protocols.md) · [控制台主题](frontend-theme/README.md) · [客户端](clients/README.md)
 - 插件：[persona](bigrobot-persona/README.md) · [guard](bigrobot-guard/README.md) · [emotes](bigrobot-emotes/README.md) · [relations](bigrobot-relations/README.md) · [actions](bigrobot-actions/README.md) · [tools](bigrobot-tools/README.md) · [webguard](bigrobot-webguard/README.md)
 - 品牌：logo 源文件与 favicon 在 [`brand/`](brand/)；墨黑 `#14171B`、暖纸 `#F2F0EA`、信号橙 `#EE5A2A`、深青 `#2A8F7A`，标题宋体、标签等宽字体。
 - 镜像：[GitHub](https://github.com/badhope/bigrobot) · [Gitee](https://gitee.com/badhope/bigrobot) · [GitCode](https://gitcode.com/badhope/bigrobot)

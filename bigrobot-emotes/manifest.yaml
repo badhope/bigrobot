@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-emotes
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.14
+  version: 0.0.15
   description:
     en_US: 'QQ faces, emoji and meme library ported from BigRobot: renders [表情:name] / emoji / markdown into native Face and Plain components, picks real memes from a saved library via [表情包:keyword], splits long replies into human-like bursts, and exposes a search tool to the model.'
     zh_Hans: '从 BigRobot 移植的 QQ 表情与梗图库：把 [表情:名] / emoji / markdown 渲染成原生 QQ 表情组件，[表情包:关键词] 从收藏库挑真图发送，长回复拟人分段，并给模型提供梗图检索工具。'
@@ -33,6 +33,93 @@ spec:
         zh_Hans: '把 [表情:名]/[名]/emoji 转成原生 QQ 表情组件、剥掉 markdown、把 [表情包:关键词] 解析成收藏库真图；关闭后完全不动回复原文。'
       default: true
       required: true
+    - name: protocol
+      type: select
+      label:
+        en_US: Chat protocol
+        zh_Hans: 聊天协议
+      description:
+        en_US: 'Which protocol this plugin should render replies for. auto follows the LangBot bot adapter (recommended). OneBot v11 sends native QQ Face components; other protocols turn faces into emoji text and keep images as Image components. Can also be switched with /emote protocol.'
+        zh_Hans: '插件按哪种协议渲染回复。auto 自动跟随 LangBot 机器人适配器（推荐）：OneBot v11 发原生 QQ 表情组件，其他协议自动把表情转成 emoji 文字、图片仍用 Image 组件。也可用 /emote protocol 运行时切换。'
+      default: auto
+      required: false
+      options:
+        - name: auto
+          label:
+            en_US: Auto (follow bot adapter)
+            zh_Hans: 自动跟随当前机器人协议（推荐）
+        - name: onebot11
+          label:
+            en_US: OneBot v11 / QQ
+            zh_Hans: OneBot v11 / QQ
+        - name: qqofficial
+          label:
+            en_US: QQ Official API
+            zh_Hans: QQ 官方机器人
+        - name: telegram
+          label:
+            en_US: Telegram
+            zh_Hans: Telegram
+        - name: discord
+          label:
+            en_US: Discord
+            zh_Hans: Discord
+        - name: lark
+          label:
+            en_US: Lark / Feishu
+            zh_Hans: 飞书 / Lark
+        - name: dingtalk
+          label:
+            en_US: DingTalk
+            zh_Hans: 钉钉
+        - name: slack
+          label:
+            en_US: Slack
+            zh_Hans: Slack
+        - name: kook
+          label:
+            en_US: KOOK
+            zh_Hans: KOOK
+        - name: wecom
+          label:
+            en_US: WeCom
+            zh_Hans: 企业微信
+        - name: wecombot
+          label:
+            en_US: WeCom Bot
+            zh_Hans: 企业微信机器人
+        - name: wecomcs
+          label:
+            en_US: WeCom Customer Service
+            zh_Hans: 企业微信客服
+        - name: officialaccount
+          label:
+            en_US: WeChat Official Account
+            zh_Hans: 微信公众号
+        - name: line
+          label:
+            en_US: LINE
+            zh_Hans: LINE
+        - name: whatsapp
+          label:
+            en_US: WhatsApp
+            zh_Hans: WhatsApp
+        - name: zalo
+          label:
+            en_US: Zalo
+            zh_Hans: Zalo
+        - name: http_bot
+          label:
+            en_US: HTTP Bot
+            zh_Hans: HTTP 通用接入
+        - name: websocket
+          label:
+            en_US: WebSocket Chat
+            zh_Hans: WebSocket 聊天
+        - name: web_page_bot
+          label:
+            en_US: Web Page Bot
+            zh_Hans: 网页嵌入机器人
     - name: prompt_hint_enabled
       type: boolean
       label:

@@ -4,7 +4,7 @@ metadata:
   author: badhope
   name: bigrobot-actions
   repository: https://github.com/badhope/bigrobot
-  version: 0.0.17
+  version: 0.0.18
   description:
     en_US: 'Risk-tiered platform actions ported from BigRobot: an action registry with parameter whitelists (L0 read-only / L1 reversible / L2 destructive), mandatory human approval for destructive actions, and a tamper-evident SHA-256 audit chain.'
     zh_Hans: '从 BigRobot 移植的动作风控：动作注册表 + 参数白名单（L0 只读 / L1 可逆写 / L2 破坏性）、L2 强制人工审批、防篡改 SHA-256 审计哈希链。'
@@ -106,6 +106,93 @@ spec:
         zh_Hans: '机器人在各 QQ 群显示的群名片，默认「BigRobot」。'
       default: 'BigRobot'
       required: false
+    - name: protocol
+      type: select
+      label:
+        en_US: Chat protocol
+        zh_Hans: 聊天协议
+      description:
+        en_US: 'Which protocol this plugin should treat the current bot as. auto follows the LangBot bot adapter (recommended). OneBot-only actions and group-card sync only work under OneBot v11; other protocols degrade gracefully. Can also be switched at runtime with /actions protocol.'
+        zh_Hans: '插件按哪种协议处理当前机器人。auto 自动跟随 LangBot 机器人适配器（推荐）。OneBot 专有动作与群名片同步仅在 OneBot v11 生效，其他协议自动降级；也可用 /actions protocol 运行时切换。'
+      default: auto
+      required: false
+      options:
+        - name: auto
+          label:
+            en_US: Auto (follow bot adapter)
+            zh_Hans: 自动跟随当前机器人协议（推荐）
+        - name: onebot11
+          label:
+            en_US: OneBot v11 / QQ
+            zh_Hans: OneBot v11 / QQ
+        - name: qqofficial
+          label:
+            en_US: QQ Official API
+            zh_Hans: QQ 官方机器人
+        - name: telegram
+          label:
+            en_US: Telegram
+            zh_Hans: Telegram
+        - name: discord
+          label:
+            en_US: Discord
+            zh_Hans: Discord
+        - name: lark
+          label:
+            en_US: Lark / Feishu
+            zh_Hans: 飞书 / Lark
+        - name: dingtalk
+          label:
+            en_US: DingTalk
+            zh_Hans: 钉钉
+        - name: slack
+          label:
+            en_US: Slack
+            zh_Hans: Slack
+        - name: kook
+          label:
+            en_US: KOOK
+            zh_Hans: KOOK
+        - name: wecom
+          label:
+            en_US: WeCom
+            zh_Hans: 企业微信
+        - name: wecombot
+          label:
+            en_US: WeCom Bot
+            zh_Hans: 企业微信机器人
+        - name: wecomcs
+          label:
+            en_US: WeCom Customer Service
+            zh_Hans: 企业微信客服
+        - name: officialaccount
+          label:
+            en_US: WeChat Official Account
+            zh_Hans: 微信公众号
+        - name: line
+          label:
+            en_US: LINE
+            zh_Hans: LINE
+        - name: whatsapp
+          label:
+            en_US: WhatsApp
+            zh_Hans: WhatsApp
+        - name: zalo
+          label:
+            en_US: Zalo
+            zh_Hans: Zalo
+        - name: http_bot
+          label:
+            en_US: HTTP Bot
+            zh_Hans: HTTP 通用接入
+        - name: websocket
+          label:
+            en_US: WebSocket Chat
+            zh_Hans: WebSocket 聊天
+        - name: web_page_bot
+          label:
+            en_US: Web Page Bot
+            zh_Hans: 网页嵌入机器人
     - name: approval_ttl_s
       type: integer
       label:

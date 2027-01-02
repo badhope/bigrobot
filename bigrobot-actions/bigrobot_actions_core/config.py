@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .protocols import load_protocol_mode
+
 _TRUE = ("1", "true", "yes", "on")
 _FALSE = ("0", "false", "no", "off", "")
 
@@ -42,6 +44,7 @@ class ActionsConfig:
     max_audit_entries: int = 2000
     auto_sync_group_card: bool = True
     group_card_name: str = "BigRobot"
+    protocol: str = "auto"
 
 
 def load_config(raw) -> ActionsConfig:
@@ -52,4 +55,5 @@ def load_config(raw) -> ActionsConfig:
         max_audit_entries=as_int(cfg.get("max_audit_entries"), 2000, 10),
         auto_sync_group_card=as_bool(cfg.get("auto_sync_group_card"), True),
         group_card_name=str(cfg.get("group_card_name") or "BigRobot").strip() or "BigRobot",
+        protocol=load_protocol_mode(cfg.get("protocol"), "auto"),
     )

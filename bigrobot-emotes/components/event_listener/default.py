@@ -51,7 +51,8 @@ class DefaultEventListener(EventListener):
         if not plugin.render_enabled or not plugin.prompt_hint_enabled:
             return
         ev = event_context.event
-        hint = plugin.preprocess_hint()
+        resolved = await plugin.resolve_protocol_for_context(event_context, ev)
+        hint = plugin.preprocess_hint(resolved)
         try:
             messages = list(getattr(ev, "default_prompt", None) or [])
         except Exception:
@@ -79,7 +80,9 @@ class DefaultEventListener(EventListener):
         text = plugin.maybe_auto_laugh(ev, text)
         ev.response_text = text
 
-        chains = plugin.build_reply(text)
+        resolved = await plugin.resolve_protocol_for_context(event_context, ev)
+        face_mode = plugin.face_mode_for_resolved(resolved)
+        chains = plugin.build_reply(text, face_mode=face_mode)
         if not chains:
             # 整条回复只有认不出来的表情标记：给一个不泄露标记原文的兜底
             fallback = platform_message.MessageChain([platform_message.Plain(text="…")])

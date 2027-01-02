@@ -14,7 +14,7 @@ import re
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 from .emote_lib import EMOTE_MARK_RE, EmoteLib
-from .faces import FACE_ID_MAX, face_name_for_id, render
+from .faces import FACE_ID_MAX, face_emoji, face_name_for_id, render
 from .split import split_with_markers
 
 _TOKEN_RE = re.compile(r"\[CQ:face,id=(\d+)\]|\[CQ:image,file=([^\]]+)\]")
@@ -63,9 +63,14 @@ def _base64_data_url(b64: str) -> str:
     return f"data:{_image_mime(raw)};base64,{value}"
 
 
-def parse_cq_to_chain(cq_text: str):
-    """CQ 记号文本 → MessageChain（只含 Plain / Face / Image）；没有有效内容返回 None。"""
+def parse_cq_to_chain(cq_text: str, face_mode: str = "face"):
+    """CQ 记号文本 → MessageChain（只含 Plain / Face / Image）；没有有效内容返回 None。
+
+    face_mode="face" 输出 LangBot 原生 Face 组件（OneBot v11 等支持）；
+    face_mode="emoji" 把 Face 转成 Unicode emoji 文本（Telegram/Discord/飞书等跨协议回退）。
+    """
     text = cq_text or ""
+    mode = "emoji" if str(face_mode).lower() == "emoji" else "face"
     components: list = []
 
     def add_plain(chunk: str) -> None:
@@ -85,9 +90,13 @@ def parse_cq_to_chain(cq_text: str):
         if m.group(1) is not None:
             fid = int(m.group(1))
             if 0 <= fid <= FACE_ID_MAX:
-                components.append(platform_message.Face(
-                    face_type="face", face_id=fid, face_name=face_name_for_id(fid),
-                ))
+                face_name = face_name_for_id(fid)
+                if mode == "emoji":
+                    add_plain(face_emoji(face_name))
+                else:
+                    components.append(platform_message.Face(
+                        face_type="face", face_id=fid, face_name=face_name,
+                    ))
         else:
             value = (m.group(2) or "").strip()
             if _is_http(value):
@@ -110,8 +119,13 @@ def build_chains(
     split: bool = False,
     max_chunk: int = 90,
     max_parts: int = 3,
+    face_mode: str = "face",
 ) -> list:
-    """回复文本 → [MessageChain, ...]。空列表表示没有可发送内容。"""
+    """回复文本 → [MessageChain, ...]。空列表表示没有可发送内容。
+
+    face_mode="face"（默认）发原生 Face 组件；"emoji" 把表情转成 Unicode emoji 文本，
+    用于非 OneBot 协议的平滑降级。
+    """
     if not (text or "").strip():
         return []
     cq = render_to_cq(text, lib)
@@ -123,7 +137,7 @@ def build_chains(
         parts = [cq]
     chains = []
     for part in parts:
-        chain = parse_cq_to_chain(part)
+        chain = parse_cq_to_chain(part, face_mode=face_mode)
         if chain is not None and len(chain) > 0:
             chains.append(chain)
     return chains

@@ -18,7 +18,7 @@ _HELP = (
     "• /印象 清空 —— 清空自己的印象和外号\n"
     "• /印象 群 —— 看本群备注\n"
     "• /印象 搜 <关键词> —— 按关键词召回本群相关印象\n"
-    "管理员：/印象 名单、/印象 给 <QQ或群昵称> <内容>、/印象 群加 <内容>、/印象 群删 <序号>、/印象 忘 <QQ或群昵称>"
+    "管理员：/印象 名单、/印象 给 <QQ或群昵称> <内容>、/印象 群加 <内容>、/印象 群删 <序号>、/印象 忘 <QQ或群昵称>、/印象 协议 [auto|协议名|reset]"
 )
 
 
@@ -207,6 +207,29 @@ class Impression(Command):
                 return
             ok = await self.plugin.admin_forget(scope, target)
             yield CommandReturn(text=(f"已经把 {target} 的印象卡删了。" if ok else f"本群没找到「{target}」。"))
+
+        @self.subcommand(
+            name="协议",
+            help="管理员：查看或切换本插件聊天协议（auto / onebot11 / telegram / discord / lark 等）",
+            usage="印象 协议 [auto|协议名|reset]",
+            aliases=["protocol", "proto"],
+        )
+        async def protocol_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
+            if context.privilege < 2:
+                yield CommandReturn(text=_ADMIN_ONLY)
+                return
+            await self.plugin.ensure_ready()
+            args = list(context.crt_params or [])
+            session = getattr(context, "session", None)
+            bot_uuid = str(getattr(session, "bot_uuid", "") or "") if session is not None else ""
+            if not args or str(args[0]).lower() in ("status", "show", "list", "ls", "查看"):
+                yield CommandReturn(text=await self.plugin.protocol_status_text(bot_uuid))
+                return
+            ok, msg = await self.plugin.set_protocol_override(str(args[0]))
+            if not ok:
+                yield CommandReturn(text=msg)
+                return
+            yield CommandReturn(text=msg + "\n" + await self.plugin.protocol_status_text(bot_uuid))
 
         @self.subcommand(name="帮助", help="查看用法", usage="印象 帮助")
         async def help_cmd(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:

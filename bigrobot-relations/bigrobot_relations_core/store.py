@@ -497,6 +497,29 @@ class RelationsStore:
             block = block[: max(0, cap - 1)].rstrip() + "…"
         return block
 
+    def recent_history_lines(self, group_id, *, limit: int = 30) -> list[str]:
+        """把本插件已记录的最近群聊渲染成「HH:MM 昵称：内容」行，供非 OneBot 协议回退。"""
+        gid = _s(group_id)
+        try:
+            n = int(limit or MAX_RECENT_MESSAGES)
+        except (TypeError, ValueError, OverflowError):
+            n = MAX_RECENT_MESSAGES
+        limit = max(1, min(n, MAX_RECENT_MESSAGES))
+        rows = self.recent.get(gid) or []
+        rows = [
+            row for row in rows
+            if isinstance(row, dict)
+            and not is_bot_name(row.get("name") or "")
+            and not is_blocked_text(row.get("text") or "")
+        ]
+        lines: list[str] = []
+        for row in rows[-limit:]:
+            ts = int(row.get("ts") or 0)
+            stamp = time.strftime("%H:%M", time.localtime(ts)) if ts > 0 else ""
+            prefix = f"{stamp} " if stamp else ""
+            lines.append(f"{prefix}{row.get('name') or '群友'}：{row.get('text') or ''}")
+        return lines
+
     def get_member(self, scope_id, user_id) -> dict | None:
         return self.members.get(self.member_key(scope_id, user_id))
 
